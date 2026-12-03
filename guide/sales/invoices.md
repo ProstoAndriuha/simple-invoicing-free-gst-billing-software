@@ -1,6 +1,10 @@
 ---
 title: "Create a GST invoice"
 description: "Create GST tax invoices and purchase bills: line items, HSN codes, discounts, and how CGST, SGST and IGST are split. Edit, cancel or duplicate invoices."
+head:
+  - - script
+    - type: application/ld+json
+    - '{"@context":"https://schema.org","@type":"VideoObject","name":"GST Bill Kaise Banaye Mobile Se | Free App | Simple Invoicing","description":"A short Hinglish video: how to make a GST bill on your phone with Simple Invoicing, which is free.","thumbnailUrl":["https://i.ytimg.com/vi/CDGfDDhCpzQ/hqdefault.jpg"],"uploadDate":"2026-12-02","embedUrl":"https://www.youtube-nocookie.com/embed/CDGfDDhCpzQ","contentUrl":"https://youtu.be/CDGfDDhCpzQ"}'
 ---
 
 # Invoices
@@ -10,6 +14,12 @@ description: "Create GST tax invoices and purchase bills: line items, HSN codes,
 ![The Invoice composer with lines and live GST](/screens/invoice-composer.webp)
 
 Everyone, including staff, can create, edit and cancel invoices.
+
+<div class="video-embed">
+  <iframe src="https://www.youtube-nocookie.com/embed/CDGfDDhCpzQ" title="GST Bill Kaise Banaye Mobile Se | Simple Invoicing" loading="lazy" allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+</div>
+
+[Watch on YouTube](https://youtu.be/CDGfDDhCpzQ) (Hinglish, about 2½ minutes)
 
 ## Create an invoice
 
@@ -47,9 +57,9 @@ If the product does not exist yet, type its name in the line's item box and choo
 
 **New product** and **Update stock** above the lines let you fix things without leaving the invoice.
 
-## Advanced options
+## More options
 
-Tick **Advanced options** to see these extra fields. The app remembers whether it is open.
+Tick **More options** to see these extra fields. The app remembers whether it is open.
 
 | Option | Notes |
 |---|---|
@@ -96,7 +106,7 @@ Example: one item of ₹300 at 18% GST, with ₹50 **Flat** off the bill. The ta
 
 ### Bill discount
 
-The bill discount is not under **Advanced options**. In the totals under the items, click **+ Add discount**, choose **%** or **Flat**, and enter the value. The totals then show **Subtotal**, **Discount**, **Taxable value** and the GST lines.
+The bill discount is not under **More options**. In the totals under the items, click **+ Add discount**, choose **%** or **Flat**, and enter the value. The totals then show **Subtotal**, **Discount**, **Taxable value** and the GST lines.
 
 - A **Flat** discount can't be more than the subtotal. A **%** discount can't be more than 100%.
 - It applies to new invoices and quotations. The discount amount is not remembered for the next invoice, but the **%** or **Flat** choice is.
@@ -107,7 +117,7 @@ The bill discount is not under **Advanced options**. In the totals under the ite
 
 ## Record a purchase
 
-Choose **Purchase** as the voucher type and your supplier as the ledger. Enter what you paid as the price. Under **Advanced options**, add the **Supplier Invoice #**. Saving adds the stock.
+Choose **Purchase** as the voucher type and your supplier as the ledger. Enter what you paid as the price. Under **More options**, add the **Supplier Invoice #**. Saving adds the stock.
 
 PDFs print as **Tax Invoice** when the customer has a GSTIN, **Sales Invoice** when they do not, and **Purchase Invoice** for purchases.
 
