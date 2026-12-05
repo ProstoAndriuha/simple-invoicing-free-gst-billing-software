@@ -48,7 +48,7 @@ describe('auto-picks keep a typed price', () => {
   });
 
   it('applies byPage through linePickedWith', () => {
-    expect(page).toContain('? linePickedWith(item, product, byPage)');
+    expect(page).toContain('? { ...linePickedWith(item, product, byPage), savedGstRate: savedRateAfterPick(item, product.id) }');
   });
 
   it('keeps the typed cost on a purchase after Add', () => {
@@ -281,7 +281,7 @@ describe('the challan and the Create invoice window keep a typed price when the 
 
 describe('serials come back with the same item (must 4)', () => {
   it('the composer puts items on a line through linePickedWith, which gives them back', () => {
-    expect(page).toContain('? linePickedWith(item, product, byPage)');
+    expect(page).toContain('? { ...linePickedWith(item, product, byPage), savedGstRate: savedRateAfterPick(item, product.id) }');
   });
 
   it('a new item from the add sheet forgets the dropped item', () => {

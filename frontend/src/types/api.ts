@@ -659,7 +659,7 @@ export type QuotationFields = {
   tcs_section_id?: number | null;
   tcs_rate?: number | null;
   tcs_amount?: number | null;
-  items: Omit<InvoiceItemInput, 'serial_numbers'>[];
+  items: Omit<InvoiceItemInput, 'serial_numbers' | 'gst_rate'>[];
 };
 
 export type QuotationCreate = QuotationFields & { document_type: QuotationDocumentType };
@@ -815,6 +815,8 @@ export type InvoiceItemInput = {
   discount_type?: 'percentage' | 'net' | null;
   discount_value?: number | null;
   serial_numbers?: string[];
+  /** Sent on an edit only: the rate the line is priced at on the screen (#1390). Left out, the server decides. */
+  gst_rate?: number | null;
 };
 
 export type CreditNoteItem = {

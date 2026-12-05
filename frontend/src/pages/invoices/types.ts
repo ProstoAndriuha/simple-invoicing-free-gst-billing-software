@@ -31,6 +31,12 @@ export type InvoiceFormItem = {
    * the serials come back if the same item returns. Cleared when an item is picked.
    */
   droppedPick?: DroppedPick;
+  /**
+   * The GST rate this line was billed at, on a line of a saved sales or
+   * purchase bill being edited (#1390). The line is priced at it until "Use 18%"
+   * or another item is picked. Never set on a new bill, a new line, or a quotation.
+   */
+  savedGstRate?: number;
 };
 
 export type ProductFormState = {

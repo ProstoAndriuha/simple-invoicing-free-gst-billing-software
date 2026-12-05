@@ -107,6 +107,8 @@ import { customerProblem, keepPickedLedger, ledgersMayBePartial, matchTypedLedge
 import CustomerNotice from './components/CustomerNotice';
 import { itemNotice, itemProblem, linePickedWith, lineUnpicked, nextUnsavedLineId, priceAfterAdd, recheckTypedLines, sheetPriceFromLine, type TypedItemCheck } from './typedItem';
 import TypedItemNotice from './components/TypedItemNotice';
+import BilledRateNote from './components/BilledRateNote';
+import { billedRateChange, lineAtCurrentRate, lineGstRateFor, savedLineGstRate, savedRateAfterPick, withEditGstRates } from './billedRate';
 import { createItem, lineDiscountType, type InvoiceFormItem } from './types';
 import { allowDecimalsPayload, canEditProducts } from './allowDecimals';
 import { useAuth } from '../../context/AuthContext';
@@ -621,7 +623,7 @@ export default function InvoicesPage() {
   const firstProduct = products.find((p) => p.id === Number(firstItem?.productId));
   const firstLineGstExample = priceIncludesGstExample({
     unitPrice: firstItem?.unit_price ? Number(firstItem.unit_price) : (firstProduct?.price || 0),
-    gstRate: firstProduct?.gst_rate || 0,
+    gstRate: firstItem ? lineGstRateFor(firstItem, firstProduct) : 0,
     taxInclusive,
     interstateSupply: composerInterstateSupply,
     format: (value) => formatCurrency(value, activeCurrencyCode),
@@ -635,7 +637,8 @@ export default function InvoicesPage() {
     return [{
       quantity,
       unitPrice: item.unit_price ? Number(item.unit_price) : product.price || 0,
-      gstRate: product.gst_rate || 0,
+      /* An old line of a bill being edited keeps its billed rate (#1390). */
+      gstRate: lineGstRateFor(item, product),
       discountType: item.discount_type,
       // A discount that can't be saved is left out, so no line is capped at 0 or goes negative (#1277).
       discountValue: lineFieldProblem(item, 'discount') ? undefined : Number(item.discount_value),
@@ -801,6 +804,12 @@ export default function InvoicesPage() {
     setItems((current) => (current.length === 1 ? current : current.filter((item) => item.id !== id)));
   }
 
+  /** "Use 18%" (#1390): the line is priced at its item's rate today. Focus stays on the line, in its Qty. */
+  function applyCurrentRate(itemId: number) {
+    setItems((current) => current.map((item) => (item.id === itemId ? lineAtCurrentRate(item) : item)));
+    document.getElementById(`invoice-quantity-${itemId}`)?.focus();
+  }
+
   function updateItem(id: number, key: 'productId' | 'quantity' | 'unit_price' | 'description' | 'discount_type' | 'discount_value', value: string) {
     setItems((current) => current.map((item) => (item.id === id ? { ...item, [key]: value, autoFilled: false } : item)));
   }
@@ -847,7 +856,8 @@ export default function InvoicesPage() {
    */
   function pickLineProduct(itemId: number, product: Product, byPage = false) {
     setItems((current) => current.map((item) => (item.id === itemId
-      ? linePickedWith(item, product, byPage)
+      /* Another item is priced at its own rate today; the same item keeps the billed rate (#1390). */
+      ? { ...linePickedWith(item, product, byPage), savedGstRate: savedRateAfterPick(item, product.id) }
       : item)));
     forgetItemCheck(itemId);
   }
@@ -1075,7 +1085,7 @@ export default function InvoicesPage() {
     return computeLineTotal({
       unitPrice: item.unit_price ? Number(item.unit_price) : product.price || 0,
       quantity: lineQuantity(item),
-      gstRate: product.gst_rate || 0,
+      gstRate: lineGstRateFor(item, product),
       taxInclusive,
     }).taxableAmount;
   }
@@ -1793,6 +1803,8 @@ export default function InvoicesPage() {
       discount_value: line.discount_value != null ? String(line.discount_value) : '',
       serials: line.serial_numbers ?? [],
       autoFilled: false,
+      /* A saved bill is a tax record: each line keeps the rate it was billed at (#1390). */
+      savedGstRate: savedLineGstRate(line.gst_rate, invoice.voucher_type),
     }));
 
     itemsRef.current = nextItems;
@@ -2039,6 +2051,7 @@ export default function InvoicesPage() {
       setSuccess('');
       setStockShortage(null);
 
+      const savedLines = linesToSave(items);
       const payload: InvoiceCreate = {
         ledger_id: Number(selectedLedgerId),
         voucher_type: voucherType as InvoiceCreate['voucher_type'],
@@ -2060,8 +2073,9 @@ export default function InvoicesPage() {
             ? { label: newShippingLabel.trim() || 'Shipping', address: newShippingAddress.trim() }
             : null,
         } : {}),
-        /* A blank line, say one added with Enter, is dropped, never an error (#1219). */
-        items: linesToSave(items).map((item) => ({
+        /* A blank line, say one added with Enter, is dropped, never an error (#1219). An
+           edit sends each line's rate as the screen priced it, so the saved total is the one shown (#1390). */
+        items: withEditGstRates(savedLines.map((item) => ({
           product_id: Number(item.productId),
           quantity: lineQuantity(item),
           unit_price: item.unit_price ? Number(item.unit_price) : undefined,
@@ -2069,7 +2083,7 @@ export default function InvoicesPage() {
           discount_type: item.discount_type || null,
           discount_value: item.discount_value ? Number(item.discount_value) : null,
           serial_numbers: item.serials.length > 0 ? item.serials : undefined,
-        })),
+        })), savedLines, (index) => findProduct(Number(savedLines[index].productId)), Boolean(editingInvoiceId)),
       };
 
       /* Sent only for a sale; null turns an edit's repeat off (#1225). */
@@ -2707,7 +2721,9 @@ export default function InvoicesPage() {
                   const tracked = lineNeedsSerials(item, selectedProduct, { isQuote, unserialed: unserialedOnEdit });
                   const quantityValue = tracked ? String(item.serials.length) : item.quantity;
                   const unitPrice = item.unit_price ? Number(item.unit_price) : (selectedProduct?.price || 0);
-                  const gstRate = selectedProduct?.gst_rate || 0;
+                  const gstRate = lineGstRateFor(item, selectedProduct);
+                  /* An old line whose item's rate changed since it was billed says so (#1390). */
+                  const rateChange = billedRateChange(item, selectedProduct);
                   const { lineTotal } = computeLineTotal({
                     unitPrice,
                     quantity: Number(quantityValue || 0),
@@ -2794,6 +2810,10 @@ export default function InvoicesPage() {
                   const droppedOnSave = lineDroppedOnSave(item, items, (entry) => Boolean(entry.typedName?.trim()));
                   /* On wider screens that message runs under Qty and Price, so theirs move down a row. */
                   const itemHelpShown = typedNotice !== null && typedNotice.problem.kind !== 'product';
+                  /* The billed-rate note runs under the item box and across to Amount on wider
+                     screens; while Qty or Price has a message under it, it keeps to the item's column. */
+                  const rateNoteNarrow = rateChange !== null
+                    && (qtyHelpShown || Boolean(shownLineProblem(item, 'quantity')) || Boolean(shownLineProblem(item, 'price')));
 
                   /* One grid for both layouts (styles.css, .composer-line): on a
                      phone the item, then Qty and Price, then "+ Discount or note",
@@ -2805,7 +2825,7 @@ export default function InvoicesPage() {
                     <div
                       key={item.id}
                       id={`invoice-line-${item.id}`}
-                      className={`line-item composer-line${detailsOpen ? ' composer-line--open' : ''}${qtyHelpShown ? ' composer-line--qty-help' : ''}${itemHelpShown ? ' composer-line--item-help' : ''}`}
+                      className={`line-item composer-line${detailsOpen ? ' composer-line--open' : ''}${qtyHelpShown ? ' composer-line--qty-help' : ''}${itemHelpShown ? ' composer-line--item-help' : ''}${rateNoteNarrow ? ' composer-line--rate-narrow' : ''}`}
                       data-flash={flashItemId === item.id ? 'on' : undefined}
                       onKeyDown={(event) => handleLineKeyDown(event, index)}
                     >
@@ -2834,6 +2854,9 @@ export default function InvoicesPage() {
                         )}
                       </div>
                       {lineError('product')}
+                      {rateChange ? (
+                        <BilledRateNote boxId={itemBoxId} billed={rateChange.billed} current={rateChange.current} onUseCurrent={() => applyCurrentRate(item.id)} />
+                      ) : null}
 
                       <div className="field composer-line__qty">
                         <label htmlFor={`invoice-quantity-${item.id}`}>

@@ -10911,6 +10911,9 @@ a.ledger-chip:focus-visible {
    hint and as the red error, so it does not jump when the hint turns red. */
 .field-hint.line-item__error--rich > .line-item__fix { font-size: 0.95rem; }
 .composer-line--qty-help > .line-item__error--price { grid-row: 5; }
+/* "Billed at 12% GST. The item is now 18%." and "Use 18%" on an old line of a bill
+   being edited (#1390): right under the item box, the button on its own line. */
+.composer-line > .line-item__error--rate { grid-column: 1 / -1; grid-row: 2; }
 
 @container composer-lines (min-width: 760px) {
   .line-item.composer-line {
@@ -10941,6 +10944,12 @@ a.ledger-chip:focus-visible {
   /* The item box's message runs under Qty and Price too (#1297), so theirs move down a row. */
   .composer-line--item-help > .line-item__error--quantity,
   .composer-line--item-help > .line-item__error--price { grid-row: 3; }
+  /* The billed-rate note (#1390) runs under the item box across to Amount, on one line;
+     while Qty or Price has a message under it, it keeps to the item's column. */
+  .composer-line > .line-item__error--rate { grid-column: 2 / -1; grid-row: 2; }
+  .composer-line--rate-narrow > .line-item__error--rate { grid-column: 2; }
+  .line-item__error--rate > span { display: inline; }
+  .line-item__error--rate > .line-item__fix { display: inline-flex; margin-left: 6px; }
   .composer-line > .serial-line { grid-column: 2 / -1; grid-row: 3; }
   .composer-line > .line-item__discount { grid-column: 2; grid-row: 5; }
   .composer-line > .composer-line__description { grid-column: 3 / -1; grid-row: 5; }

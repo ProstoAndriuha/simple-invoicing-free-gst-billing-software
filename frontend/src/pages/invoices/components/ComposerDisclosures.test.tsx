@@ -148,7 +148,8 @@ describe('composer item line, issue 1219', () => {
 
   it('drops blank lines from both kinds of save and does not require their item', () => {
     expect(source).toContain('items: linesToSave(items).map(formItemToQuotationLine)');
-    expect(source).toContain('items: linesToSave(items).map((item) => ({');
+    expect(source).toContain('const savedLines = linesToSave(items);');
+    expect(source).toContain('items: withEditGstRates(savedLines.map((item) => ({');
     expect(source).toContain('required={!droppedOnSave}');
   });
 
