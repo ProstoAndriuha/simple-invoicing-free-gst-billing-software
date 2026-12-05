@@ -5,6 +5,7 @@ import { fetchDeliveryChallanPdf } from '../features/deliveryChallans/api';
 import CopiesStepper from './CopiesStepper';
 import PaperSizePicker from './PaperSizePicker';
 import PrintPaperStrip from './PrintPaperStrip';
+import PdfLoadFailed from './PdfLoadFailed';
 import { usePaperChoice } from '../hooks/usePaperChoice';
 import PreviewToolbar, { type PreviewAction } from './PreviewToolbar';
 import type { DeliveryChallan } from '../types/api';
@@ -26,6 +27,9 @@ type DeliveryChallanPreviewProps = {
 
 export default function DeliveryChallanPreview({ challan, menuActions = [], meta, onClose, onError, onSuccess }: DeliveryChallanPreviewProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  // Bumped by "Try again" to load the preview PDF once more.
+  const [reloadKey, setReloadKey] = useState(0);
+  const [retrying, setRetrying] = useState(false);
   const [copies, setCopies] = useState(1);
   const [paper, setPaper, requestPaper] = usePaperChoice();
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
@@ -33,6 +37,11 @@ export default function DeliveryChallanPreview({ challan, menuActions = [], meta
   const [pdfError, setPdfError] = useState('');
   const [previewFailed, setPreviewFailed] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const viewerRef = useRef<HTMLDivElement | null>(null);
+  const retryingRef = useRef(false);
+  // Set when "Try again" is pressed: if the PDF then loads, focus moves to Download (the
+  // button it was on is gone), so a keyboard user does not drop to the page.
+  const focusDownloadRef = useRef(false);
 
   const title = `Delivery Challan ${challan.challan_number}`;
 
@@ -47,7 +56,8 @@ export default function DeliveryChallanPreview({ challan, menuActions = [], meta
 
     (async () => {
       setLoadingPdf(true);
-      setPdfError('');
+      // A retry keeps the message and its button on screen, so focus stays on the button.
+      if (!retryingRef.current) setPdfError('');
       setPdfUrl(null);
       setPreviewFailed(false);
       try {
@@ -58,14 +68,20 @@ export default function DeliveryChallanPreview({ challan, menuActions = [], meta
           window.URL.revokeObjectURL(nextUrl);
           return;
         }
+        setPdfError('');
         setPdfUrl(nextUrl);
       } catch (err) {
         const message = await pdfDownloadErrorMessage(err);
         if (!isMounted) return;
+        focusDownloadRef.current = false;
         setPdfError(message);
         onError?.(message);
       } finally {
-        if (isMounted) setLoadingPdf(false);
+        if (isMounted) {
+          retryingRef.current = false;
+          setRetrying(false);
+          setLoadingPdf(false);
+        }
       }
     })();
 
@@ -75,7 +91,21 @@ export default function DeliveryChallanPreview({ challan, menuActions = [], meta
     };
     // The status is in the key: the PDF prints a mark when it is cancelled.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [challan.id, challan.status, copies, requestPaper]);
+  }, [challan.id, challan.status, copies, requestPaper, reloadKey]);
+
+  useEffect(() => {
+    if (!focusDownloadRef.current || !pdfUrl || loadingPdf) return;
+    focusDownloadRef.current = false;
+    viewerRef.current?.closest('.modal-panel')?.querySelector<HTMLButtonElement>('button[title="Download delivery challan PDF"]')?.focus();
+  }, [pdfUrl, loadingPdf]);
+
+  const handleRetry = () => {
+    if (retryingRef.current) return;
+    retryingRef.current = true;
+    focusDownloadRef.current = true;
+    setRetrying(true);
+    setReloadKey((key) => key + 1);
+  };
 
   const { busy: downloading, download: handleDownload } = usePdfDownload({
     fileName: challanPdfFileName(challan.challan_number),
@@ -138,9 +168,15 @@ export default function DeliveryChallanPreview({ challan, menuActions = [], meta
 
         <PrintPaperStrip paper={paper} menuOpen={menuOpen} onOpenMenu={() => setMenuOpen(true)} />
 
-        <div className={`invoice-pdf-viewer${pdfError && !loadingPdf ? ' invoice-pdf-viewer--message' : ''}`} aria-live="polite">
-          {loadingPdf ? <p className="muted-text">Loading PDF preview...</p> : null}
-          {!loadingPdf && pdfError ? <p className="error-text">{pdfError}</p> : null}
+        <div
+          ref={viewerRef}
+          className={`invoice-pdf-viewer${pdfError && (!loadingPdf || retrying) ? ' invoice-pdf-viewer--message' : ''}`}
+          aria-live="polite"
+        >
+          {loadingPdf && !retrying ? <p className="muted-text">Loading PDF preview...</p> : null}
+          {pdfError && (!loadingPdf || retrying) ? (
+            <PdfLoadFailed message={pdfError} retrying={retrying} onRetry={handleRetry} />
+          ) : null}
           {!loadingPdf && previewFailed && pdfUrl ? (
             <div style={{ display: 'grid', gap: '10px', justifyItems: 'center', textAlign: 'center', padding: '16px' }}>
               <p className="muted-text">PDF preview is unavailable in this browser.</p>
