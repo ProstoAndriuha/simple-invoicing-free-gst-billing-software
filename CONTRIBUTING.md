@@ -135,6 +135,15 @@ API tests and the full suite require PostgreSQL. The shared `tests/conftest.py`
 imports `app_main.py`, which connects to the configured database and applies
 pending migrations during import.
 
+PDF generation uses WeasyPrint, which requires native system libraries that
+`pip` does not install:
+
+- **Debian/Ubuntu:**
+  ```bash
+  sudo apt-get install -y libpango-1.0-0 libpangocairo-1.0-0 libpangoft2-1.0-0 libgdk-pixbuf-2.0-0 libffi-dev fonts-noto-core
+  ```
+- **macOS and Windows:** follow [WeasyPrint's installation guide](https://doc.courtbouillon.org/weasyprint/stable/first_steps.html). On Windows, running the backend tests inside WSL2 with Ubuntu is usually the easiest route.
+
 From the repository root, start only the database service using the checked-in
 development credentials:
 ```bash
