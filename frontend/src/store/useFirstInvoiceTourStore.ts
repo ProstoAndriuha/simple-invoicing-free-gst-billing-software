@@ -84,9 +84,11 @@ export const useFirstInvoiceTourStore = create<TourState>((set, get) => ({
 
   start: () => {
     const owner = useAuthStore.getState().userEmail;
+    const facts = get().facts;
+    const step = facts ? guideFor(facts).step : 1;
     writeRunningFor(owner);
-    writeLastStep(owner, 1);
-    set({ phase: 'running', owner, lastStep: 1 });
+    writeLastStep(owner, step);
+    set({ phase: 'running', owner, lastStep: step });
   },
 
   exit: () => {

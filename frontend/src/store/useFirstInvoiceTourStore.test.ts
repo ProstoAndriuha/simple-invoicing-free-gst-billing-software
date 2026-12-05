@@ -25,7 +25,7 @@ import { useAuthStore } from './useAuthStore';
 
 beforeEach(() => {
   saved.length = 0;
-  useFirstInvoiceTourStore.setState({ phase: 'idle', owner: null });
+  useFirstInvoiceTourStore.setState({ phase: 'idle', owner: null, facts: null, lastStep: 1 });
 });
 
 describe('the first-invoice walkthrough can be started again', () => {
@@ -99,6 +99,25 @@ describe('lastStep across a reload', () => {
     const step = useFirstInvoiceTourStore.getState().lastStep;
     expect(step).toBeGreaterThan(1);
     expect((await reloaded()).getState()).toMatchObject({ phase: 'running', lastStep: step });
+  });
+
+  it('uses the composer’s current step (not 1) when started via "Show me how" on step 2 or 3', async () => {
+    // Step 2: customer exists, no items yet, walkthrough not running.
+    useFirstInvoiceTourStore.getState().report(facts);
+    useFirstInvoiceTourStore.getState().start();
+    expect(useFirstInvoiceTourStore.getState().lastStep).toBe(2);
+    useFirstInvoiceTourStore.getState().report(null);
+    expect(useFirstInvoiceTourStore.getState().lastStep).toBe(2);
+    expect((await reloaded()).getState()).toMatchObject({ phase: 'running', lastStep: 2 });
+
+    // Step 3: customer and item chosen, walkthrough restarted from composer.
+    const step3Facts = { ...facts, productCount: 1, ledgerChosen: true, productChosen: true };
+    useFirstInvoiceTourStore.getState().exit();
+    useFirstInvoiceTourStore.getState().report(step3Facts);
+    useFirstInvoiceTourStore.getState().start();
+    expect(useFirstInvoiceTourStore.getState().lastStep).toBe(3);
+    useFirstInvoiceTourStore.getState().report(null);
+    expect((await reloaded()).getState()).toMatchObject({ phase: 'running', lastStep: 3 });
   });
 
   it('falls back to step 1 for another owner or a bad saved step', async () => {
