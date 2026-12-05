@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
@@ -110,5 +112,10 @@ describe('QuotationsTable', () => {
   it('has no payment language anywhere', () => {
     const html = render([quotation()]);
     expect(html).not.toMatch(/Paid|Unpaid|Due|Balance/);
+  });
+
+  it('styles .error-text and table-cell .error-text with --danger in styles.css', () => {
+    const css = readFileSync(resolve(__dirname, '../styles.css'), 'utf8');
+    expect(css).toMatch(/\.error-text,\s*\.invoice-feed-table\s+tbody\s+td\.error-text\s*\{[^}]*color:\s*var\(--danger\);/);
   });
 });

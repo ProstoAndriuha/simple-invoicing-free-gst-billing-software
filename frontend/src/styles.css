@@ -901,7 +901,8 @@ input[type='radio'] {
   overflow-wrap: anywhere;
 }
 
-.error-text {
+.error-text,
+.invoice-feed-table tbody td.error-text {
   color: var(--danger);
 }
 
