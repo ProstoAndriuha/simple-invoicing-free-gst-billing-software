@@ -331,7 +331,7 @@ describe('Create invoice with text typed over a picked customer', () => {
     const undo = ledgerBox.slice(ledgerBox.indexOf('function undoUnpick'), ledgerBox.indexOf('function handleKeyDown'));
     expect(undo).toContain('if (dropped.ledger) { handleSelect(dropped.ledger); return; }');
     expect(undo).toContain('onChange(dropped.id);');
-    expect(ledgerBox).toMatch(/function handleSelect\(ledger: Ledger\) \{[^}]*onChange\(String\(ledger\.id\)\);/);
+    expect(ledgerBox).toMatch(/function handleSelect\(ledger: Ledger\) \{[^}]*onChange\(String\(ledger\.id\), ledger\);/);
     expect(ledgerBox).toContain("if (e.key === 'Escape' && unpickedRef.current && !value) {");
     /* The credit note page closes its form on any Escape: this one is the box's. */
     const esc = ledgerBox.slice(ledgerBox.indexOf("if (e.key === 'Escape' && unpickedRef.current && !value) {"));

@@ -42,7 +42,7 @@ import { toIsoDate } from '../utils/dateRanges';
 import formatCurrency from '../utils/formatting';
 import { resolvePlaceOfSupply, type PlaceOfSupplyChoice } from '../utils/gstStates';
 import { autoPickedPrice, priceAfterUnpick } from './invoices/typedItem';
-import type { DeliveryChallanPurpose } from '../types/api';
+import type { DeliveryChallanPurpose, Ledger } from '../types/api';
 
 export default function DeliveryChallanFormPage() {
   const navigate = useNavigate();
@@ -74,7 +74,14 @@ export default function DeliveryChallanFormPage() {
   });
 
   const products = useMemo(() => challanProducts(productsQuery.data ?? []), [productsQuery.data]);
-  const ledgers = ledgersQuery.data ?? [];
+  /* A customer found by search is not in the loaded 500: kept here so its GSTIN sets the place of supply (#1351). */
+  const [searchedLedgers, setSearchedLedgers] = useState<Ledger[]>([]);
+  const loadedLedgers = ledgersQuery.data;
+  const ledgers = useMemo(() => {
+    const loaded = loadedLedgers ?? [];
+    const extra = searchedLedgers.filter((found) => !loaded.some((entry) => entry.id === found.id));
+    return extra.length === 0 ? loaded : [...loaded, ...extra];
+  }, [loadedLedgers, searchedLedgers]);
   const company = companyQuery.data;
   const addresses = addressesQuery.data ?? [];
   const selectedLedger = ledgers.find((ledger) => String(ledger.id) === form.ledgerId);
@@ -222,7 +229,10 @@ export default function DeliveryChallanFormPage() {
                     id="challan-ledger"
                     ledgers={ledgers}
                     value={form.ledgerId}
-                    onChange={(ledgerId) => patch({ ledgerId, shippingSelection: '', newShippingLabel: '', newShippingAddress: '' })}
+                    onChange={(ledgerId, ledger) => {
+                      if (ledger) setSearchedLedgers((current) => (current.some((entry) => entry.id === ledger.id) ? current : [...current, ledger]));
+                      patch({ ledgerId, shippingSelection: '', newShippingLabel: '', newShippingAddress: '' });
+                    }}
                     onUnpick={() => patch({ ledgerId: '' })}
                     required
                   />

@@ -2522,7 +2522,7 @@ export default function InvoicesPage() {
                   id="invoice-ledger"
                   ledgers={ledgers}
                   value={selectedLedgerId}
-                  onChange={setSelectedLedgerId}
+                  onChange={(ledgerId, ledger) => (ledger ? pickCustomer(ledger) : setSelectedLedgerId(ledgerId))}
                   required
                   requiredMessage={counterparty.missingMessage}
                   emptyPlaceholder={counterparty.emptyPlaceholder}

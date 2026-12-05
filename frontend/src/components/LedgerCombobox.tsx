@@ -11,7 +11,12 @@ type LedgerComboboxProps = {
   id: string;
   ledgers: Ledger[];
   value: string; // ledger id as string
-  onChange: (ledgerId: string) => void;
+  /**
+   * Called with the picked ledger's id and, for a pick from the list, the ledger itself.
+   * A row found by the server search is not in the page's `ledgers` (only the first page
+   * is loaded), so a page that reads the ledger's GSTIN or state needs the object (#1351).
+   */
+  onChange: (ledgerId: string, ledger?: Ledger) => void;
   /**
    * Opt-in clear button, shown only once a ledger is selected. Omit it where
    * the selection is required (invoice forms) — there, having no ledger is not
@@ -219,7 +224,7 @@ export default function LedgerCombobox({ id, ledgers, value, onChange, onClear, 
     setSearching(false);
     setTyped(false);
     onTextChange?.('');
-    onChange(String(ledger.id));
+    onChange(String(ledger.id), ledger);
   }
 
   useEffect(() => { latest.current = { query, value, select: handleSelect }; });

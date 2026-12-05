@@ -358,7 +358,11 @@ export default function CreateInvoiceModal({
                     id="modal-inv-ledger"
                     ledgers={ledgers}
                     value={selectedLedgerId}
-                    onChange={setSelectedLedgerId}
+                    onChange={(ledgerId, ledger) => {
+                      /* A customer found by search is not in the loaded 500: keep it so its GSTIN sets the place of supply (#1351). */
+                      if (ledger) setLedgers((current) => (current.some((entry) => entry.id === ledger.id) ? current : [...current, ledger]));
+                      setSelectedLedgerId(ledgerId);
+                    }}
                     required
                     disabled={!!preselectedLedgerId}
                   />
