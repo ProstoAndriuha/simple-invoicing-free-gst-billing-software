@@ -11195,8 +11195,6 @@ a.ledger-chip:focus-visible {
 
 .invoice-row--dues .invoice-row__actions {
   align-items: center;
-  /* Keeps the "no phone" hint from widening this column and squeezing the meta. */
-  max-width: 400px;
 }
 
 .invoice-row--dues .invoice-row__action-pair {
@@ -11206,6 +11204,9 @@ a.ledger-chip:focus-visible {
 .invoice-row--dues .invoice-row__no-phone {
   order: 3;
   flex: 1 0 100%;
+  /* Matches the buttons' width so this hint wraps inside it instead of widening the auto column. */
+  width: 0;
+  min-width: 100%;
   display: grid;
   justify-items: end;
 }
