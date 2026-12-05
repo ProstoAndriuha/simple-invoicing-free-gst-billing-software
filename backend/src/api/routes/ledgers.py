@@ -3449,6 +3449,18 @@ def gstr1_export_pdf(
     def _invoice_tax(inv: Invoice) -> float:
         return float(inv.cgst_amount or 0) + float(inv.sgst_amount or 0) + float(inv.igst_amount or 0)
 
+    def _tax_cells(docs) -> str:
+        cgst = sum(float(doc.cgst_amount or 0) for doc in docs)
+        sgst = sum(float(doc.sgst_amount or 0) for doc in docs)
+        igst = sum(float(doc.igst_amount or 0) for doc in docs)
+        total = cgst + sgst + igst
+        return (
+            f'<td class="right">₹{cgst:,.2f}</td>'
+            f'<td class="right">₹{sgst:,.2f}</td>'
+            f'<td class="right">₹{igst:,.2f}</td>'
+            f'<td class="right">₹{total:,.2f}</td>'
+        )
+
     b2b_invoices = [inv for inv in sales if gstr1_section(inv, company_pos) == "B2B"]
     b2cl_invoices = [inv for inv in sales if gstr1_section(inv, company_pos) == "B2CL"]
     b2cs_all = [inv for inv in sales if gstr1_section(inv, company_pos) == "B2CS"]
@@ -3485,25 +3497,22 @@ def gstr1_export_pdf(
     <tbody>
         <tr><td class="category">B2B (with GSTIN)</td><td>{len(b2b_invoices)}</td>
             <td class="right">₹{sum(float(inv.taxable_amount or 0) for inv in b2b_invoices):,.2f}</td>
-            <td class="right">₹{sum(float(inv.cgst_amount or 0) for inv in b2b_invoices):,.2f}</td>
-            <td class="right">₹{sum(float(inv.sgst_amount or 0) for inv in b2b_invoices):,.2f}</td>
-            <td class="right">₹{sum(float(inv.igst_amount or 0) for inv in b2b_invoices):,.2f}</td>
-            <td class="right">₹{sum(_invoice_tax(inv) for inv in b2b_invoices):,.2f}</td>
+            {_tax_cells(b2b_invoices)}
         </tr>
         <tr><td class="category">B2CL (large interstate, no GSTIN)</td><td>{len(b2cl_invoices)}</td>
             <td class="right">₹{sum(float(inv.taxable_amount or 0) for inv in b2cl_invoices):,.2f}</td>
-            <td colspan="4" class="right">-</td>
+            {_tax_cells(b2cl_invoices)}
         </tr>
         <tr><td class="category">B2CS (other sales, no GSTIN, before credit notes)</td><td>{len(b2cs_invoices)}</td>
             <td class="right">₹{sum(float(inv.taxable_amount or 0) for inv in b2cs_invoices):,.2f}</td>
-            <td colspan="4" class="right">-</td>
+            {_tax_cells(b2cs_invoices)}
         </tr>
         <tr><td class="category">B2C sales with no tax (filed in B2CS at rate 0)</td><td>{nil_rated_count}</td>
             <td colspan="5" class="right">-</td>
         </tr>
         <tr><td class="category">Credit notes</td><td>{len(credit_notes)}</td>
             <td class="right">₹{sum(float(cn.taxable_amount or 0) for cn in credit_notes):,.2f}</td>
-            <td colspan="4" class="right">-</td>
+            {_tax_cells(credit_notes)}
         </tr>
     </tbody>
 </table>
