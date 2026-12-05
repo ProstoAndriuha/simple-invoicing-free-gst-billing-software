@@ -26,6 +26,8 @@ export default function DueInvoiceRow({ invoice, currencyCode, onPreview, onReco
   const customer = invoice.ledger_name || 'Unknown ledger';
   const overdue = isOverdueInvoice(invoice);
   const ledgerPhone = invoice.ledger?.phone_number ?? null;
+  const savedPhone = ledgerPhone?.trim() ?? '';
+  const displayUnusablePhone = savedPhone.length > 30 ? `${savedPhone.slice(0, 30)}…` : savedPhone;
   const whatsappNumber = toWhatsAppNumber(ledgerPhone);
   const whatsappUrl = buildWhatsAppUrl(
     whatsappNumber,
@@ -91,12 +93,23 @@ export default function DueInvoiceRow({ invoice, currencyCode, onPreview, onReco
         </a>
         <div className="invoice-row__no-phone">
           {!hasPhone ? (
-            <>
-              <small className="field-hint">No phone number saved. WhatsApp will ask you to choose the contact.</small>
-              {customerPath ? (
-                <Link className="link-button link-button--tap" to={customerPath}>Add phone number</Link>
-              ) : null}
-            </>
+            savedPhone ? (
+              <>
+                <small className="field-hint">
+                  {`The saved phone number "${displayUnusablePhone}" is not a number WhatsApp can use. WhatsApp will ask you to choose the contact.`}
+                </small>
+                {customerPath ? (
+                  <Link className="link-button link-button--tap" to={customerPath}>Fix phone number</Link>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <small className="field-hint">No phone number saved. WhatsApp will ask you to choose the contact.</small>
+                {customerPath ? (
+                  <Link className="link-button link-button--tap" to={customerPath}>Add phone number</Link>
+                ) : null}
+              </>
+            )
           ) : (
             <small className="field-hint">WhatsApp number: {ledgerPhone}</small>
           )}

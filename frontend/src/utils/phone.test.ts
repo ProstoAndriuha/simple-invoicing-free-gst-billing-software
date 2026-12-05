@@ -37,13 +37,24 @@ describe('toWhatsAppNumber — 11 to 13 digits are taken as-is', () => {
     expect(toWhatsAppNumber('1234567890123')).toBe('1234567890123');
   });
 
-  test('a UK number written with its trunk zero', () => {
-    // Known limitation: a trunk zero *after* the country code is not stripped,
-    // so this yields 4402079460958 rather than the correct 442079460958. Left
-    // as-is deliberately — every current deployment is Indian, and the wrong
-    // output is a 13-digit non-number that WhatsApp rejects outright rather
-    // than a valid number belonging to a stranger.
-    expect(toWhatsAppNumber('+44 (0)20 7946 0958')).toBe('4402079460958');
+  test('a UK number written with its trunk zero drops the trunk zero', () => {
+    expect(toWhatsAppNumber('+44 (0)20 7946 0958')).toBe('442079460958');
+    expect(toWhatsAppNumber('+44 20 7946 0958')).toBe('442079460958');
+  });
+
+  test('an Indian number written with +91 and a trunk zero drops the trunk zero', () => {
+    expect(toWhatsAppNumber('+91 (0) 98765-43210')).toBe('919876543210');
+    expect(toWhatsAppNumber('(+91) 098111 22233')).toBe('919811122233');
+  });
+
+  test('a foreign 10-digit international number keeps its own country code', () => {
+    expect(toWhatsAppNumber('+65 9123 4561')).toBe('6591234561');
+  });
+
+  test('two numbers in one field use the first number', () => {
+    expect(toWhatsAppNumber('98765 43210 / 91234 56789')).toBe('919876543210');
+    expect(toWhatsAppNumber('98765 43210, 91234 56789')).toBe('919876543210');
+    expect(toWhatsAppNumber('98765 43210 or 91234 56789')).toBe('919876543210');
   });
 
   test('the default country code is not prefixed twice', () => {
@@ -82,6 +93,9 @@ describe('toWhatsAppNumber — anything uncertain is null, never a guess', () =>
     ['a placeholder dash', '-'],
     ['too short', '12345'],
     ['nine digits, one shy of national', '987654321'],
+    ['nine digits with space', '98765 4321'],
+    ['short +91 number (11 digits total)', '+91 98765 4321'],
+    ['text with digit', 'call after 5'],
     ['a lone zero after stripping', '00'],
     ['too long', '12345678901234'],
     ['an extension glued on', '+91 98765 43210 x1234'],

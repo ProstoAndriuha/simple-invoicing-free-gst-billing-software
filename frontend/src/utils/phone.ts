@@ -34,16 +34,42 @@ export function toWhatsAppNumber(
     return null;
   }
 
-  const digits = raw.replace(/\D/g, '');
-  // `00` is the international access prefix, so `0091 98765 43210` is the same
-  // number as `+91 98765 43210` and both zeroes go. Dropping only one would
-  // leave `0919876543210`, and wa.me rejects a leading zero outright.
-  // A single leading `0` is instead a national trunk prefix, so only it goes.
+  // Some records store two numbers in one field ("98765 43210 / 91234 56789",
+  // comma-separated, or joined by "or"). Use the first number.
+  const first = raw.split(/\s*(?:\/|,|\bor\b)\s*/i)[0]?.trim() ?? '';
+  if (!first) {
+    return null;
+  }
+
+  const isInternational = /^\(?\s*(?:\+|00)/.test(first);
+  if (isInternational) {
+    const rest = first.replace(/^\(?\s*(?:\+|00)/, '');
+    // Drop a trunk zero written after the country code, e.g. "+91 (0) 98765...",
+    // "(+91) 098111...", or "+44 (0)20 7946 0958".
+    const trunkMatch = rest.match(/^\s*(\d{1,3})(?:\)[\s.-]*0(?=\d)|[\s.-]*\(0\)|[\s.-]+0(?=\d))(.*)$/);
+    const digits = trunkMatch
+      ? `${trunkMatch[1]}${trunkMatch[2].replace(/\D/g, '')}`
+      : rest.replace(/\D/g, '');
+
+    if (!digits || digits.startsWith('0')) {
+      return null;
+    }
+    if (defaultCountryCode === '91' && digits.startsWith('91')) {
+      return digits.length === 12 ? digits : null;
+    }
+    if (digits.length >= 10 && digits.length <= 15) {
+      return digits;
+    }
+    return null;
+  }
+
+  const digits = first.replace(/\D/g, '');
   let trimmed = digits;
-  if (trimmed.startsWith('00')) {
-    trimmed = trimmed.slice(2);
-  } else if (trimmed.startsWith('0')) {
+  if (trimmed.startsWith('0')) {
     trimmed = trimmed.slice(1);
+  }
+  if (!trimmed || trimmed.startsWith('0')) {
+    return null;
   }
 
   if (trimmed.length === 10) {
@@ -51,6 +77,9 @@ export function toWhatsAppNumber(
   }
 
   if (trimmed.length >= 11 && trimmed.length <= 13) {
+    if (defaultCountryCode === '91' && trimmed.startsWith('91') && trimmed.length !== 12) {
+      return null;
+    }
     return trimmed;
   }
 

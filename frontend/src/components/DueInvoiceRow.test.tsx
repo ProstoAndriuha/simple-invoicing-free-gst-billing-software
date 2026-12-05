@@ -115,6 +115,27 @@ describe('DueInvoiceRow', () => {
     expect(html).toMatch(/href="\/ledgers\/7"[^>]*>Add phone number</);
   });
 
+  test('unusable saved phone: explains why and offers Fix phone number link', () => {
+    const html = render(invoice({
+      ledger_phone: '98765 4321',
+      ledger: { phone_number: '98765 4321' } as Invoice['ledger'],
+    }));
+    expect(html).toContain('href="https://wa.me/?text=');
+    expect(html).toContain('The saved phone number &quot;98765 4321&quot; is not a number WhatsApp can use. WhatsApp will ask you to choose the contact.');
+    expect(html).toMatch(/href="\/ledgers\/7"[^>]*>Fix phone number</);
+    expect(html).not.toContain('Add phone number');
+  });
+
+  test('saved phone with +91 (0) trunk zero opens the right WhatsApp number with no error hint', () => {
+    const html = render(invoice({
+      ledger_phone: '+91 (0) 98765-43210',
+      ledger: { phone_number: '+91 (0) 98765-43210' } as Invoice['ledger'],
+    }));
+    expect(html).toContain('href="https://wa.me/919876543210?text=');
+    expect(html).not.toContain('Fix phone number');
+    expect(html).not.toContain('No phone number saved');
+  });
+
   test('Payment received and View bill, named for the invoice', () => {
     const html = render(invoice({}));
     expect(html).toContain('aria-label="Payment received for invoice INV-2026-012"');
