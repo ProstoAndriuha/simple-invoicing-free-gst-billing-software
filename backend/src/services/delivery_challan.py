@@ -25,6 +25,7 @@ which is why the invoice cancel and restore hooks take the challan before anythi
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
@@ -324,6 +325,7 @@ def _apply_payload(
     *,
     creating: bool,
     kept_snapshot: tuple[str, str] | None = None,
+    previous_gst_lines: Counter | None = None,
 ) -> None:
     """Snapshot the parties and price the lines, with the arithmetic invoices use."""
     processor = InvoiceProcessor(db)
@@ -352,6 +354,7 @@ def _apply_payload(
     _apply_shipping(db, challan, payload, company.id, kept_snapshot=kept_snapshot)
 
     validated = processor.resolve_items(payload.items, company.id, document_label="Delivery challan")
+    processor.validate_gst_rates(validated, company, previous_lines=previous_gst_lines)
     # NUMERIC(12, 3) rounds before checking the bound, as in validate_items.
     for _, product, quantity in validated:
         if quantity >= Decimal(QUANTITY_LIMIT) - Decimal("0.0005"):
@@ -492,9 +495,13 @@ def update_challan(
     kept_snapshot = _orphaned_snapshot(challan)
     # Clear first: a delete-orphan replacement would otherwise flush inserts and
     # deletes in whichever order suits the unit of work.
+    previous_gst_lines = InvoiceProcessor.legacy_gst_lines(challan.items)
     challan.items = []
     db.flush()
-    _apply_payload(db, challan, payload, company, creating=False, kept_snapshot=kept_snapshot)
+    _apply_payload(
+        db, challan, payload, company, creating=False, kept_snapshot=kept_snapshot,
+        previous_gst_lines=previous_gst_lines,
+    )
     challan.updated_at = datetime.utcnow()
     db.flush()
 

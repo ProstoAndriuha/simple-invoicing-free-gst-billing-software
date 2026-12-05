@@ -18,7 +18,7 @@ Simple Invoicing makes GST invoices, quotations and proforma invoices, credit an
 ## Compare and run it yourself
 
 - [Free GST billing software compared](https://guide.gstbill.in/help/free-billing-software-comparison)
-- [Free Tally alternative for small business](https://guide.gstbill.in/help/tally-alternative)
+- [Move from Tally to Simple Invoicing](https://guide.gstbill.in/help/tally-alternative)
 - [Run your own copy (self-hosting)](https://guide.gstbill.in/integrations/self-hosting)
 - [Connect an AI assistant (MCP)](https://guide.gstbill.in/integrations/ai-assistants)
 - [Troubleshooting](https://guide.gstbill.in/help/faq)

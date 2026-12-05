@@ -4,7 +4,7 @@ Handles BOM calculations, validation, and production execution.
 """
 
 import logging
-from decimal import Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from typing import Set
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, or_
@@ -94,7 +94,15 @@ def get_bom_components(
             BillOfMaterial.company_id == company_id,
             BillOfMaterial.product_id == product_id,
         )
+    ).order_by(BillOfMaterial.id).all()
+
+    # What each part has on hand now, so the Produce page can show it beside
+    # what a run needs without a second request (#1342). No row means none.
+    stock_rows = db.query(Inventory.product_id, Inventory.quantity).filter(
+        Inventory.company_id == company_id,
+        Inventory.product_id.in_([b.component_product_id for b in bom_entries]),
     ).all()
+    stock_by_product = {row.product_id: float(row.quantity) for row in stock_rows}
 
     result = []
     for bom in bom_entries:
@@ -112,6 +120,8 @@ def get_bom_components(
                     component_price=float(component.price),
                     component_unit=component.unit,
                     component_allow_decimal=component.allow_decimal,
+                    component_maintain_inventory=component.maintain_inventory,
+                    component_stock=stock_by_product.get(component.id, 0.0),
                 )
             )
 
@@ -207,6 +217,7 @@ def get_bom_requirements(
                 or_(Product.id.is_(None), Product.maintain_inventory.is_(True)),
             )
         )
+        .order_by(BillOfMaterial.id)
         .all()
     )
 
@@ -219,6 +230,13 @@ def get_bom_requirements(
     return requirements
 
 
+def _plain_quantity(value: Decimal, rounding: str) -> str:
+    """3 rather than 3.000; at most 3 decimals, rounded the way that never
+    makes a shortfall read as enough (stock down, need up)."""
+    rounded = value.quantize(Decimal("0.001"), rounding=rounding)
+    return format(rounded.normalize(), "f")
+
+
 def validate_bom_availability(
     db: Session,
     company_id: int,
@@ -227,32 +245,32 @@ def validate_bom_availability(
 ) -> tuple[bool, str]:
     """
     Check if there's sufficient inventory for all BOM components.
-    Returns: (is_valid, error_message)
+    Returns: (is_valid, error_message). The message names every short part.
     """
     requirements = get_bom_requirements(db, company_id, product_id, quantity)
 
+    problems: list[str] = []
     for component_id, required_qty in requirements.items():
+        component = db.query(Product).filter(Product.id == component_id).first()
+        name = component.name if component else "Unknown"
         inventory = db.query(Inventory).filter(
             Inventory.product_id == component_id,
             Inventory.company_id == company_id,
         ).first()
 
         if not inventory:
-            component = db.query(Product).filter(Product.id == component_id).first()
-            return (
-                False,
-                f"No inventory record for component: {component.sku if component else 'Unknown'}",
-            )
+            problems.append(f"{name} has no stock yet. Add stock first.")
+            continue
 
         available_qty = Decimal(str(inventory.quantity))
         if available_qty < required_qty:
-            component = db.query(Product).filter(Product.id == component_id).first()
-            return (
-                False,
-                f"Insufficient inventory for {component.sku if component else 'Unknown'}: "
-                f"need {required_qty}, have {available_qty}",
+            problems.append(
+                f"Not enough {name}: {_plain_quantity(available_qty, ROUND_FLOOR)} in stock, "
+                f"{_plain_quantity(required_qty, ROUND_CEILING)} needed."
             )
 
+    if problems:
+        return (False, " ".join(problems))
     return (True, "")
 
 
@@ -286,6 +304,13 @@ def execute_production(
         return {
             "success": False,
             "message": "Product is not marked as producable",
+        }
+
+    # A product that does not keep stock has no quantity to add to.
+    if not product.maintain_inventory:
+        return {
+            "success": False,
+            "message": "This product does not keep stock, so it can't be produced",
         }
 
     # Serial-tracked stock must stay in lockstep with its serial records, and
@@ -323,7 +348,7 @@ def execute_production(
     if not is_available:
         return {
             "success": False,
-            "message": f"Production blocked: {error_msg}",
+            "message": error_msg,
         }
 
     try:

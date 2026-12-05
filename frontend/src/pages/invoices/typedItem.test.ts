@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autoPickedPrice, itemNotice, itemProblem, linePickedWith, nextUnsavedLineId, priceAfterAdd, recheckTypedLines, sheetPriceFromLine } from './typedItem';
+import { autoPickedPrice, itemNotice, itemProblem, linePickedWith, lineUnpicked, nextUnsavedLineId, pickReturned, priceAfterAdd, priceAfterUnpick, recheckTypedLines, sheetPriceFromLine } from './typedItem';
 
 /* #1297: what a bill line says under its item box. */
 describe('itemProblem', () => {
@@ -169,5 +169,117 @@ describe('linePickedWith', () => {
 
   it('takes the item\'s price when the person picks it from the list', () => {
     expect(linePickedWith(line, product, false).unit_price).toBe('50');
+  });
+});
+
+/* #1374: the name was typed over a picked item. With the pick dropped, the line is a typed name (#1297). */
+describe('a name typed over a picked item', () => {
+  it('is an unsaved name once the pick is dropped, not nothing', () => {
+    expect(itemProblem('', 'Moong Dal 1kg', { name: 'Moong Dal 1kg', result: 'unsaved' })).toEqual({ kind: 'item-unsaved', name: 'Moong Dal 1kg' });
+  });
+
+  it('says how many items match, when several do', () => {
+    expect(itemProblem('', 'Moong', { name: 'Moong', result: 'several', count: 3 })).toEqual({ kind: 'item-ambiguous', name: 'Moong', count: 3 });
+  });
+
+  it('shows nothing until the box is checked or the server has answered', () => {
+    expect(itemProblem('', 'Moong Dal 1kg', undefined)).toEqual({ kind: 'item-pending' });
+    expect(itemProblem('', 'Moong Dal 1kg', { name: 'Moong Dal 1kg', result: 'pending' })).toEqual({ kind: 'item-pending' });
+  });
+
+  it('is red once Create invoice was refused, with the same wording', () => {
+    const problem = itemProblem('', 'Moong Dal 1kg', { name: 'Moong Dal 1kg', result: 'unsaved' });
+    expect(itemNotice(problem, true)?.tone).toBe('error');
+    expect(itemNotice(problem, false)?.tone).toBe('hint');
+  });
+
+  it('empties a price that is still the old item\'s catalogue price', () => {
+    expect(priceAfterUnpick('140', 140)).toBe('');
+    expect(priceAfterUnpick('140', '140.00')).toBe('');
+    expect(priceAfterUnpick(' 140 ', 140)).toBe('');
+  });
+
+  it('keeps a price the person typed or changed, and an empty one', () => {
+    expect(priceAfterUnpick('150', 140)).toBe('150');
+    expect(priceAfterUnpick('', 140)).toBe('');
+  });
+
+  it('gives the item its catalogue price again when Escape puts it back on a line with the price emptied', () => {
+    const line = { unit_price: priceAfterUnpick('140', 140), typedName: 'Moong' };
+    expect(linePickedWith(line, { id: 3, price: 140 }, true)).toMatchObject({ productId: '3', unit_price: '140', typedName: '' });
+  });
+
+  it('keeps a typed price when Escape puts the item back', () => {
+    expect(linePickedWith({ unit_price: priceAfterUnpick('150', 140), typedName: 'Moong' }, { id: 3, price: 140 }, true).unit_price).toBe('150');
+  });
+});
+
+/* #1374 (Vikram's must 1): a saved line whose item isn't in the loaded products. */
+describe('typing over an item that isn\'t known', () => {
+  it('keeps the line\'s price, as it was saved', () => {
+    expect(priceAfterUnpick('120', null)).toBe('120');
+    expect(priceAfterUnpick('120', undefined)).toBe('120');
+  });
+
+  it('still drops the item, keeping it aside', () => {
+    const line = { productId: '777', unit_price: '120', serials: [] as string[] };
+    expect(lineUnpicked(line, null)).toEqual({ productId: '', unit_price: '120', serials: [], droppedPick: { productId: '777', serials: [] } });
+  });
+});
+
+/* #1374 (Vikram's must 2): a price is kept when the box puts an item back (Escape, the name typed back). */
+describe('the price when the box picks the item, after a pick was dropped', () => {
+  it('keeps a saved price that differs from the catalogue price', () => {
+    const saved = priceAfterUnpick('120', 140);
+    expect(saved).toBe('120');
+    expect(autoPickedPrice(saved, 140)).toBe('120');
+  });
+
+  it('takes the catalogue price back when the price was the catalogue\'s and was emptied', () => {
+    expect(autoPickedPrice(priceAfterUnpick('140', 140), 140)).toBe('140');
+  });
+
+  it('keeps a typed price when another exact name is typed over the pick', () => {
+    expect(autoPickedPrice(priceAfterUnpick('150', 140), 90)).toBe('150');
+  });
+});
+
+/* #1374 (Vikram's must 4): serials stay with the dropped pick, per line. */
+describe('serials of an item typed over', () => {
+  const imeis = ['356938035643809', '356938035643810'];
+  const line = { id: 2, productId: '7', unit_price: '140', serials: imeis, typedName: '', autoFilled: false };
+
+  it('leave the line and wait with the dropped item', () => {
+    const dropped = lineUnpicked(line, 140);
+    expect(dropped.serials).toEqual([]);
+    expect(dropped.droppedPick).toEqual({ productId: '7', serials: imeis });
+  });
+
+  it('come back when Escape or the name typed back puts the same item on the line', () => {
+    const back = linePickedWith({ ...lineUnpicked(line, 140), typedName: 'Moo' }, { id: 7, price: 140 }, true);
+    expect(back).toMatchObject({ productId: '7', unit_price: '140', serials: imeis, typedName: '' });
+    expect(back.droppedPick).toBeUndefined();
+  });
+
+  it('come back when the same item is picked from the list again', () => {
+    expect(linePickedWith(lineUnpicked(line, 140), { id: 7, price: 140 }, false).serials).toEqual(imeis);
+  });
+
+  it('are dropped when another item is picked, and do not come back with the first one after that', () => {
+    const other = linePickedWith(lineUnpicked(line, 140), { id: 9, price: 90 }, false);
+    expect(other.serials).toEqual([]);
+    expect(other.droppedPick).toBeUndefined();
+    expect(linePickedWith(lineUnpicked(other, 90), { id: 7, price: 140 }, false).serials).toEqual([]);
+  });
+
+  it('belong to their own line', () => {
+    const otherLine = { ...line, id: 3, productId: '', serials: [] as string[], droppedPick: undefined };
+    expect(pickReturned(otherLine, '7')).toEqual({});
+  });
+
+  it('come back when a new item saved from another line makes the typed name exact again', () => {
+    const typedBack = { ...lineUnpicked(line, 140), typedName: 'Moong Dal 1kg' };
+    const { lines } = recheckTypedLines([typedBack], {}, [{ id: 7, name: 'Moong Dal 1kg', sku: 'MOONG1', price: 140 }]);
+    expect(lines[0]).toMatchObject({ productId: '7', serials: imeis });
   });
 });

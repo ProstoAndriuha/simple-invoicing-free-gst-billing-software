@@ -59,6 +59,51 @@ export function startsWithNoStock(tracksStock: boolean, openingQuantity: number)
 export const NO_STOCK_WARNING =
   'You are tracking stock for this item but starting with 0, so you will not be able to sell it until you add stock. Enter how many you have now, or stop tracking stock if you do not count this item.';
 
+/**
+ * Turning stock counting on for an existing product asks how many are in stock
+ * (#1310). Only when counting was off when the form opened (not "is off now", so
+ * the field survives a retry after the product saved), and not with serial
+ * numbers, whose backfill sheet covers it.
+ */
+export function asksCurrentStock(countedAtOpen: boolean, maintainInventory: boolean, trackSerials: boolean): boolean {
+  return !countedAtOpen && maintainInventory && !trackSerials;
+}
+
+export const CURRENT_STOCK_NEGATIVE = 'Enter 0 or more.';
+export const CURRENT_STOCK_HELPER = "We'll start counting from this number. Sales will reduce it.";
+export const CURRENT_STOCK_ZERO_WARNING = 'With 0 in stock, bills for this item will be refused until you add stock.';
+export const CURRENT_STOCK_NOTE = 'Opening stock when counting was turned on';
+export const CURRENT_STOCK_FAILED = 'Stock counting is on, but we could not save the quantity. Try Save again.';
+export const CURRENT_STOCK_REFUSED = 'We could not save the quantity. Check the number and press Save changes again.';
+
+/** The most stock the server stores (NUMERIC(12, 3)); the same wording it answers with. */
+export const STOCK_LIMIT = 999_999_999.999;
+
+/**
+ * What is wrong with the number typed for "How many do you have now?", said before
+ * anything is sent so a product is never saved only for the stock step to be
+ * refused. Whole numbers unless the product allows fractions, at most 3 decimal
+ * places, 0 or more, and within what the server stores. The wording is the app's
+ * own: Naina's (UX) on #1387.
+ */
+export function currentStockProblem(
+  value: string,
+  product: { allowDecimal?: boolean; name?: string; unit?: string } = {},
+): string {
+  const text = value.trim();
+  if (text === '') return '';
+  const number = Number(text);
+  if (!Number.isFinite(number)) return '';
+  if (number < 0) return CURRENT_STOCK_NEGATIVE;
+  if (!product.allowDecimal && !Number.isInteger(number)) {
+    return `${product.name || 'This product'} is counted in whole ${product.unit || 'Pieces'}. Enter a whole number, or tick Allow fractional quantities under More options.`;
+  }
+  const places = text.includes('e') || text.includes('E') ? 0 : (text.split('.')[1] ?? '').replace(/0+$/, '').length;
+  if (places > 3) return 'Use up to 3 digits after the point, like 2.125.';
+  if (number > STOCK_LIMIT) return 'Too many. Enter 999,999,999 or less.';
+  return '';
+}
+
 export const NO_STOCK_SAVED_NOTE =
   'It has 0 in stock, so add stock before you sell it (Update stock on the invoice screen, or the catalogue).';
 

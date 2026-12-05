@@ -30,9 +30,11 @@ from src.services.invoice_discounts import (
     item_discount_amount,
     takes_discount_before_tax,
 )
+from src.services.line_serials import serials_by_line
 from src.services.pdf_paper import page_css, thermal_width_mm
 
 from .builders import (
+    terms_lines,
     _amount_in_words_indian,
     _e,
     _fmt_currency,
@@ -418,15 +420,15 @@ def _line_items(doc_row, products, *, currency: str, serials=None, taxable_only=
     # Before GST with a bill discount (#1154): each item at its value before GST and
     # before its share of the discount, so the items add up to the Subtotal.
     before_tax = not taxable_only and shows_discount_before_tax(doc_row)
-    serials = serials or {}
+    line_serials = serials_by_line(list(doc_row.items or []), serials)
     items = []
-    for item in doc_row.items or []:
+    for index, item in enumerate(doc_row.items or []):
         prod = product_map.get(item.product_id)
         sub_lines = [item.description or ""]
         if discounts:
             sub_lines.append(_item_discount_line(item, currency, tax_inclusive))
-        if serials.get(item.product_id):
-            sub_lines.append("IMEI/SN: " + ", ".join(serials[item.product_id]))
+        if line_serials[index]:
+            sub_lines.append("IMEI/SN: " + ", ".join(line_serials[index]))
         items.append(
             ThermalItem(
                 name=prod.name if prod else f"Product #{item.product_id}",
@@ -516,7 +518,7 @@ def thermal_invoice_doc(
             ]),
         ))
     if not purchase and invoice.company_terms_text:
-        blocks.append(("Terms & conditions", _lines_html(invoice.company_terms_text)))
+        blocks.append(("Terms & conditions", "<br>".join(_e(l) for l in terms_lines(invoice.company_terms_text))))
 
     company_name = invoice.company_name or ""
     if purchase:
@@ -757,7 +759,7 @@ def thermal_quotation_doc(quotation, products, bank_accounts=(), *, today=None) 
                 f"IFSC <b>{_e(quotation.company_ifsc_code)}</b>" if quotation.company_ifsc_code else "",
             ])))
     if quotation.company_terms_text:
-        blocks.append(("Terms & conditions", _lines_html(quotation.company_terms_text)))
+        blocks.append(("Terms & conditions", "<br>".join(_e(l) for l in terms_lines(quotation.company_terms_text))))
     validity = ""
     if quotation.valid_until and not is_proforma:
         verb = "were" if quotation.is_expired_on(today) else "are"

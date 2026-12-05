@@ -25,8 +25,10 @@ export default function DueInvoiceRow({ invoice, currencyCode, onPreview, onReco
   const number = invoice.invoice_number || `#${invoice.id}`;
   const customer = invoice.ledger_name || 'Unknown ledger';
   const overdue = isOverdueInvoice(invoice);
+  const ledgerPhone = invoice.ledger?.phone_number ?? null;
+  const whatsappNumber = toWhatsAppNumber(ledgerPhone);
   const whatsappUrl = buildWhatsAppUrl(
-    toWhatsAppNumber(invoice.ledger_phone),
+    whatsappNumber,
     buildWhatsAppReminderMessage({
       customerName: invoice.ledger_name,
       invoiceNumber: number,
@@ -36,7 +38,7 @@ export default function DueInvoiceRow({ invoice, currencyCode, onPreview, onReco
       overdue,
     }),
   );
-  const hasPhone = Boolean(toWhatsAppNumber(invoice.ledger_phone));
+  const hasPhone = Boolean(whatsappNumber);
   const received = Number(invoice.paid_amount ?? 0);
   const customerPath = invoice.ledger_id ? `/ledgers/${invoice.ledger_id}` : null;
 
@@ -87,14 +89,18 @@ export default function DueInvoiceRow({ invoice, currencyCode, onPreview, onReco
         >
           Remind on WhatsApp
         </a>
-        {!hasPhone ? (
-          <div className="invoice-row__no-phone">
-            <small className="field-hint">No phone number saved. WhatsApp will ask you to choose the contact.</small>
-            {customerPath ? (
-              <Link className="link-button link-button--tap" to={customerPath}>Add phone number</Link>
-            ) : null}
-          </div>
-        ) : null}
+        <div className="invoice-row__no-phone">
+          {!hasPhone ? (
+            <>
+              <small className="field-hint">No phone number saved. WhatsApp will ask you to choose the contact.</small>
+              {customerPath ? (
+                <Link className="link-button link-button--tap" to={customerPath}>Add phone number</Link>
+              ) : null}
+            </>
+          ) : (
+            <small className="field-hint">WhatsApp number: {ledgerPhone}</small>
+          )}
+        </div>
         <div className="invoice-row__action-pair">
           {canRecordPayment(invoice) ? (
             <button

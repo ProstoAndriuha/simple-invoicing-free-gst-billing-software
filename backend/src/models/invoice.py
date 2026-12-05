@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, Column, Date, Index, Integer, ForeignKey, DateTime, Numeric, SmallInteger, String, Text, UniqueConstraint, text
+from sqlalchemy import JSON, Boolean, Column, Date, Index, Integer, ForeignKey, DateTime, Numeric, SmallInteger, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import relationship
 from datetime import date, datetime
 from src.db.base import Base
@@ -171,5 +171,12 @@ class InvoiceItem(Base):
     # untracked has none, so undoing it moves no serial even if "Track serials"
     # was switched on since (#1068). NULL means unknown and keeps the old rule.
     serials_applied = Column(Boolean, nullable=True)
+    # The serial numbers this sale line went out with, written with the line. A
+    # unit's sales_invoice_id is only its latest sale: a cancelled sale's units can
+    # go out again on another invoice, which takes the link, so this is what the
+    # cancelled invoice shows and takes back on restore (#1302). NULL: not
+    # recorded (purchases, and sales the migration couldn't tell), so the linked
+    # serial rows decide as before.
+    billed_serials = Column(JSON, nullable=True)
 
     invoice = relationship("Invoice", back_populates="items")

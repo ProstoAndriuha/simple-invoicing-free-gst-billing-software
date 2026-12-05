@@ -251,6 +251,7 @@ export default function DeliveryChallansPage() {
           }
           onClose={() => setPreviewing(null)}
           onError={setError}
+          onSuccess={setSuccess}
         />
       ) : null}
 

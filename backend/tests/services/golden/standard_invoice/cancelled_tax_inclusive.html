@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @page { size: A4; margin: 15mm 18mm; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, 'Noto Sans', 'Noto Sans Devanagari', sans-serif;
+    font-size: 10px;
+    color: #1f2937;
+    line-height: 1.5;
+  }
+  .eyebrow {
+    font-size: 8px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: #6b7280;
+    margin-bottom: 2px;
+  }
+  .invoice-sheet {
+    width: 100%;
+  }
+  .invoice-sheet__header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    padding-bottom: 16px;
+    border-bottom: 2px solid #e5e7eb;
+    margin-bottom: 16px;
+  }
+  .invoice-sheet__header h3 {
+    font-size: 16px;
+    font-weight: 700;
+    margin-bottom: 4px;
+  }
+  .invoice-sheet__header p {
+    font-size: 9px;
+    color: #6b7280;
+    margin-bottom: 1px;
+  }
+  .invoice-sheet__meta {
+    text-align: right;
+  }
+  .invoice-badge {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 4px;
+    font-size: 9px;
+    font-weight: 600;
+    color: #1a56db;
+    background: #eff6ff;
+    margin-bottom: 6px;
+  }
+  .invoice-sheet__meta h2 {
+    font-size: 14px;
+    font-weight: 700;
+    margin-bottom: 2px;
+  }
+  .invoice-sheet__meta p {
+    font-size: 9px;
+    color: #6b7280;
+  }
+  .invoice-sheet__billto {
+    background: #f9fafb;
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+    padding: 12px 14px;
+    margin-bottom: 16px;
+  }
+  .invoice-sheet__billto h4 {
+    font-size: 12px;
+    font-weight: 600;
+    margin-bottom: 2px;
+  }
+  .invoice-sheet__billto p {
+    font-size: 9px;
+    color: #4b5563;
+    margin-bottom: 1px;
+  }
+  .invoice-sheet__addresses {
+    display: flex;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .invoice-sheet__addresses .invoice-sheet__billto {
+    flex: 1;
+    margin-bottom: 0;
+  }
+  .invoice-sheet__reference-notes {
+    border: 1px dashed #d1d5db;
+    border-radius: 6px;
+    padding: 10px 14px;
+    margin-bottom: 14px;
+    background: #f9fafb;
+  }
+  .invoice-sheet__reference-notes-value {
+    font-size: 9px;
+    color: #374151;
+  }
+  .invoice-sheet__table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+    margin-bottom: 16px;
+    font-size: 8px;
+  }
+  .invoice-sheet__table thead th {
+    background: #f3f4f6;
+    color: #374151;
+    font-weight: 600;
+    font-size: 7px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    line-height: 1.2;
+    padding: 5px 4px;
+    border-bottom: 2px solid #d1d5db;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .invoice-sheet__table thead th.right {
+    text-align: right;
+  }
+  .invoice-sheet__table tbody td {
+    padding: 5px 4px;
+    border-bottom: 1px solid #e5e7eb;
+    vertical-align: middle;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .invoice-sheet__table tbody td.right {
+    text-align: right;
+  }
+  .invoice-sheet__table tbody tr:last-child td {
+    border-bottom: 2px solid #d1d5db;
+  }
+  .invoice-sheet__table tbody tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  /* Payment details sit beside the totals instead of in a band of their own below
+     them: that band left the footer's left half blank and was what pushed a
+     7-line invoice onto a second page. The footer also moves as one piece, so a
+     page break can never strand the "Payment details" heading from its content. */
+  /* The totals and the signature are one piece: if the signature does not fit under
+     the totals on a page, both move to the next page. Only the terms may flow on. */
+  .invoice-sheet__closing {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .invoice-sheet__footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 24px;
+    margin-top: 8px;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .invoice-sheet__payment {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .invoice-sheet__payment .eyebrow {
+    margin-bottom: 5px;
+  }
+  /* Bank accounts and the QR share one panel, so they read as one block of
+     "how to pay" rather than two boxes of unequal height with a gap between. */
+  .invoice-sheet__pay-panel {
+    display: flex;
+    align-items: stretch;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    background: #f9fafb;
+  }
+  .invoice-sheet__pay-panel--qr-only {
+    max-width: 150px;
+  }
+  .invoice-sheet__pay-accounts {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 9px 12px;
+  }
+  .invoice-sheet__bank-account + .invoice-sheet__bank-account {
+    margin-top: 7px;
+    padding-top: 7px;
+    border-top: 1px dashed #d1d5db;
+  }
+  .invoice-sheet__bank-rows {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  .invoice-sheet__bank-rows th {
+    width: 64px;
+    padding: 1px 8px 1px 0;
+    text-align: left;
+    vertical-align: top;
+    font-size: 8px;
+    font-weight: 500;
+    color: #6b7280;
+  }
+  .invoice-sheet__bank-rows td {
+    padding: 1px 0;
+    font-size: 9px;
+    color: #1f2937;
+    overflow-wrap: anywhere;
+  }
+  /* The two values a payer copies by hand. */
+  .invoice-sheet__bank-key {
+    font-weight: 700;
+    letter-spacing: 0.03em;
+  }
+  .pay-qr {
+    flex: 0 0 148px;
+    padding: 8px 10px 9px;
+    text-align: center;
+    background: #ffffff;
+    border-left: 1px solid #e5e7eb;
+    border-radius: 0 8px 8px 0;
+  }
+  .invoice-sheet__pay-panel--qr-only .pay-qr {
+    border-left: 0;
+    border-radius: 8px;
+  }
+  .pay-qr__title {
+    font-size: 10px;
+    font-weight: 700;
+    color: #1f2937;
+    margin-bottom: 4px;
+  }
+  .pay-qr__img {
+    /* ~33mm on A4. A printed QR needs roughly 25-30mm to stay scannable, and 108px
+       would sit right on that floor. The PNG is generated well above this size, so
+       it is downsampled here rather than upscaled. */
+    width: 124px;
+    height: 124px;
+    display: block;
+    margin: 0 auto 4px;
+    image-rendering: pixelated;
+  }
+  .pay-qr__hint {
+    font-size: 8px;
+    color: #6b7280;
+    line-height: 1.35;
+  }
+  .invoice-sheet__totals {
+    margin-left: auto;
+    flex: 0 0 230px;
+    text-align: right;
+  }
+  .invoice-sheet__totals p {
+    font-size: 9px;
+    color: #4b5563;
+    margin-bottom: 1px;
+  }
+  .invoice-sheet__total-value {
+    font-size: 20px !important;
+    font-weight: 700;
+    color: #1a56db !important;
+    margin-top: 4px;
+    margin-bottom: 4px;
+  }
+  .muted-text {
+    font-size: 8px;
+    color: #9ca3af;
+  }
+  .invoice-reverse-charge {
+    font-size: 9px;
+    color: #4b5563;
+  }
+  .invoice-sheet__terms-body {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .invoice-sheet__sign-row {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 8px;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .invoice-sheet__signature {
+    flex: 0 0 200px;
+    text-align: right;
+    font-size: 9px;
+    color: #374151;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .invoice-sheet__signature p {
+    margin: 0;
+  }
+  .invoice-sheet__signature-space {
+    height: 12mm;
+  }
+  .invoice-sheet__signature-line {
+    border-top: 1px solid #9ca3af;
+    padding-top: 3px;
+  }
+  .invoice-title {
+    text-align: center;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #1f2937;
+    padding-bottom: 10px;
+    border-bottom: 2px solid #e5e7eb;
+    margin-bottom: 16px;
+  }
+  .copy-label {
+    text-align: right;
+    font-size: 8px;
+    font-weight: 600;
+    color: #6b7280;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    margin-bottom: 4px;
+  }
+  .invoice-amount-words {
+    font-size: 8px;
+    font-style: italic;
+    color: #374151;
+    margin-top: 2px;
+  }
+  .invoice-sheet__logo {
+    margin-bottom: 8px;
+  }
+  .invoice-sheet__logo-img {
+    max-width: 180px;
+    max-height: 80px;
+    object-fit: contain;
+  }
+  .invoice-sheet__company-info {
+    font-size: 9px;
+    color: #4b5563;
+    margin-bottom: 6px;
+    line-height: 1.4;
+  }
+  .invoice-sheet__terms {
+    display: flex;
+    align-items: flex-start;
+    gap: 24px;
+    border-top: 1px solid #e5e7eb;
+    margin-top: 16px;
+    padding-top: 10px;
+    break-inside: avoid; page-break-inside: avoid;
+  }
+  .invoice-sheet__terms .eyebrow {
+    break-after: avoid;
+  }
+  .invoice-sheet__terms-item {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .invoice-sheet__terms-list {
+    margin: 4px 0 0 0;
+    padding: 0;
+    font-size: 9px;
+    color: #4b5563;
+    line-height: 1.6;
+  }
+  .invoice-sheet__terms-item {
+    margin-bottom: 2px;
+  }
+</style>
+</head>
+<body>
+<div class="invoice-sheet">
+  <div class="copy-label">Original</div>
+  <div class="invoice-title">Tax Invoice</div>
+  <div style="border: 2px solid; padding: 8px; margin: 8px 0; text-align: center; font-weight: 700; text-transform: uppercase;">Cancelled</div>
+  <header class="invoice-sheet__header">
+    <div>
+      <p class="eyebrow">Billed by</p>
+      
+    <div class="invoice-sheet__logo">
+      <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP4//8/AAX+Av6n1qSpAAAAAElFTkSuQmCC" alt="Company logo" class="invoice-sheet__logo-img" />
+    </div>
+    <div class="invoice-sheet__company-info">
+      FSSAI 12345678901234<br>MSME UDYAM-KR-03-0000000
+    </div>
+      <h3>Respawn Technologies Private Limited ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ</h3>
+      <p>Unit 5, Pinnacle Tech Park, 5th Floor, Bannerghatta Road, Bengaluru 560 029</p>
+      <p>GSTIN: 29AAABB1234C1Z5 &middot; PAN: AAABB1234C &middot; Phone: 9876543210</p>
+      <p>Email: accounts@respawn.in &middot; Web: https://www.respawn.in</p>
+    </div>
+    <div class="invoice-sheet__meta">
+      <span class="invoice-badge">Sales</span>
+      <h2>Invoice INV-2026-0000118</h2>
+      <p>Date: 02 Sep 2026</p>
+      <p>Due date: 02 Oct 2026</p>
+      <p>Place of supply: Karnataka (29)</p>
+      
+      <p>Currency: INR</p>
+    </div>
+  </header>
+
+  
+  <div class="invoice-sheet__addresses">
+    <div class="invoice-sheet__billto">
+      <p class="eyebrow">Bill to</p>
+      <h4>Vertex Systems and Allied Distribution Services LLP</h4>
+      <p>56 Lavelle Road, Bengaluru 560 001, Karnataka, India</p>
+      <p>GSTIN: 29AABVS2109K1Z8 &middot; PAN: AABVS2109K &middot; Phone: 9845001008</p>
+    </div>
+  <div class="invoice-sheet__billto">
+    <p class="eyebrow">Ship to</p>
+    <h4>Hoskote warehouse</h4>
+    <p>Warehouse 12, KIADB Industrial Area, Hoskote 562 114</p>
+  </div>
+  </div>
+
+  
+  <section class="invoice-sheet__reference-notes">
+    <p class="eyebrow">Reference notes</p>
+    <p class="invoice-sheet__reference-notes-value">PO-777777777777777777777777777777777777777777777777777777777777</p>
+  </section>
+
+  <section>
+    <table class="invoice-sheet__table">
+      <colgroup><col style="width: 3%;" /><col style="width: 15%;" /><col style="width: 6%;" /><col style="width: 8%;" /><col style="width: 5%;" /><col style="width: 5%;" /><col style="width: 10%;" /><col style="width: 6%;" /><col style="width: 8%;" /><col style="width: 6%;" /><col style="width: 8%;" /><col style="width: 8%;" /><col style="width: 12%;" /></colgroup>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Item</th>
+          <th>SKU</th>
+          <th>HSN/SAC</th>
+          <th class="right">Qty</th>
+          <th>Unit</th>
+          <th class="right">Unit Price<br><span style="font-size: 6px; font-weight: 500; text-transform: none;">(with tax)</span></th>
+          <th class="right">SGST %</th><th class="right">SGST Amt</th><th class="right">CGST %</th><th class="right">CGST Amt</th><th class="right">Total Tax</th>
+          <th class="right">Amount</th>
+        </tr>
+      </thead>
+      <tbody>
+        
+        <tr>
+          <td>1</td>
+          <td>SupercalifragilisticexpialidociousSupercalifragilisticexpialidociousSupercalifragilisticexpialidocious<br><span class="muted-text">Serial-tracked; 30 character desc</span><br><span class="muted-text">Disc: 10% (-₹22,045.86)</span></td>
+          <td>SKU-XXXXXXXXXXXXXXXXXXXX</td>
+          <td>84713010</td>
+          <td class="right">2.5</td>
+          <td>Pcs</td>
+          <td class="right">₹58,271.60</td>
+          <td class="right">6%</td><td class="right">₹11,111.11</td><td class="right">6%</td><td class="right">₹11,111.11</td><td class="right">₹22,222.22</td>
+          <td class="right">₹1,45,679.00</td>
+        </tr>
+        <tr>
+          <td>2</td>
+          <td>Mechanical Keyboard with an unusually long marketing name</td>
+          <td>KB-1</td>
+          <td>84713010</td>
+          <td class="right">12</td>
+          <td>Box</td>
+          <td class="right">₹275.33</td>
+          <td class="right">9%</td><td class="right">₹252.00</td><td class="right">9%</td><td class="right">₹252.00</td><td class="right">₹504.00</td>
+          <td class="right">₹3,304.00</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <div class="invoice-sheet__closing">
+  <section class="invoice-sheet__footer">
+    <div class="invoice-sheet__payment">
+      <p class="eyebrow">Payment details</p>
+      <div class="invoice-sheet__pay-panel"><div class="invoice-sheet__pay-accounts"><div class="invoice-sheet__bank-account"><table class="invoice-sheet__bank-rows"><tr><th>Bank</th><td>HDFC Bank</td></tr><tr><th>Branch</th><td>Koramangala Branch</td></tr><tr><th>Account name</th><td>Respawn Technologies Pvt Ltd</td></tr><tr><th>A/C no.</th><td class="invoice-sheet__bank-key">50200012345678</td></tr><tr><th>IFSC</th><td class="invoice-sheet__bank-key">HDFC0001234</td></tr></table></div><div class="invoice-sheet__bank-account"><table class="invoice-sheet__bank-rows"><tr><th>Bank</th><td>HDFC Bank</td></tr><tr><th>Branch</th><td>Koramangala Branch</td></tr><tr><th>Account name</th><td>Respawn Technologies Pvt Ltd</td></tr><tr><th>A/C no.</th><td class="invoice-sheet__bank-key">50200012345678</td></tr><tr><th>IFSC</th><td class="invoice-sheet__bank-key">HDFC0001234</td></tr></table></div></div></div>
+    </div>
+    <div class="invoice-sheet__totals">
+      <p class="eyebrow">Tax breakup</p>
+      <p>Taxable: ₹1,26,256.78</p>
+      <p>CGST: ₹11,363.11</p><p>SGST: ₹11,363.11</p>
+      <p>Total tax: ₹22,726.22</p>
+      <p>Discount: -₹1,000.00</p>
+      <p>TCS @ 1% (s.394(1)): ₹123.45</p>
+      <p>Round off: ₹0.32</p>
+      <p class="eyebrow" style="margin-top: 10px;">Cancelled invoice total</p>
+      <p class="invoice-sheet__total-value">₹1,48,106.77</p>
+      <p class="invoice-amount-words">One Lakh Forty Eight Thousand One Hundred Six Rupees and Seventy Seven Paise Only</p>
+      <p class="invoice-reverse-charge">Tax payable on reverse charge: No</p>
+    </div>
+  </section>
+
+  <section class="invoice-sheet__terms">
+    <div class="invoice-sheet__terms-body">
+      <p class="eyebrow">Terms &amp; Conditions</p>
+      <div class="invoice-sheet__terms-list">
+<div class="invoice-sheet__terms-item">1. Goods once sold will not be taken back or exchanged under any circumstances whatsoever.</div>
+<div class="invoice-sheet__terms-item">2. Goods once sold will not be taken back or exchanged under any circumstances whatsoever.</div>
+<div class="invoice-sheet__terms-item">3. Goods once sold will not be taken back or exchanged under any circumstances whatsoever.</div>
+<div class="invoice-sheet__terms-item">4. Goods once sold will not be taken back or exchanged under any circumstances whatsoever.</div>
+<div class="invoice-sheet__terms-item">5. Goods once sold will not be taken back or exchanged under any circumstances whatsoever.</div>
+<div class="invoice-sheet__terms-item">6. Goods once sold will not be taken back or exchanged under any circumstances whatsoever.</div>
+<div class="invoice-sheet__terms-item">7. Goods once sold will not be taken back or exchanged under any circumstances whatsoever.</div>
+<div class="invoice-sheet__terms-item">8. Goods once sold will not be taken back or exchanged under any circumstances whatsoever.</div>
+      </div>
+    </div>
+    <div class="invoice-sheet__signature">
+      <p>For Respawn Technologies Private Limited ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ</p>
+      <div class="invoice-sheet__signature-space"></div>
+      <p class="invoice-sheet__signature-line">Authorised signatory</p>
+    </div>
+  </section>
+  </div>
+
+</div>
+</body>
+</html>

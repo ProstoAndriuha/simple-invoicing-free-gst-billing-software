@@ -1145,3 +1145,59 @@ def test_fractional_returns_add_back_to_the_invoice_line_tax(client, gst_seller,
     assert [n.status_code for n in notes] == [201, 201], [n.text for n in notes]
     for field in ("taxable_amount", "cgst_amount", "sgst_amount", "total_amount"):
         assert sum(n.json()[field] for n in notes) == pytest.approx(invoice[field], abs=1e-9), field
+
+
+# ── A supplier return short of stock (#1332) ─────────────────────────────────
+
+
+def test_a_supplier_return_short_of_stock_names_the_note_and_the_item(client, db_session):
+    """Sending goods back to the supplier takes them out of stock. When they have
+    already left on a sale, the refusal names the debit note and the item, never
+    a database id."""
+    product_id = _create_product(client, f"SKU-{uuid4().hex[:8]}", "Widget", stock=5)
+    ledger_id = _create_ledger(client, f"Supplier {uuid4().hex[:8]}")
+
+    response = client.post("/api/invoices/", json={
+        "ledger_id": ledger_id,
+        "voucher_type": "purchase",
+        "items": [{"product_id": product_id, "quantity": 10, "unit_price": 100}],
+    })
+    assert response.status_code == 200, response.text
+    bill = response.json()
+    assert _stock(db_session, product_id) == 15
+
+    # 14 of the 15 leave on a sale, so only 1 is left to send back.
+    response = client.post("/api/invoices/", json={
+        "ledger_id": ledger_id,
+        "voucher_type": "sales",
+        "items": [{"product_id": product_id, "quantity": 14, "unit_price": 100}],
+    })
+    assert response.status_code == 200, response.text
+    assert _stock(db_session, product_id) == 1
+
+    response = client.post("/api/credit-notes/", json={
+        "ledger_id": ledger_id,
+        "invoice_ids": [bill["id"]],
+        "credit_note_type": "return",
+        "direction": "inward",
+        "supplier_credit_note_number": "SUP/CN/77",
+        "supplier_credit_note_date": india_today().isoformat(),
+        "items": [{
+            "invoice_id": bill["id"],
+            "invoice_item_id": bill["items"][0]["id"],
+            "quantity": 10,
+        }],
+    })
+
+    assert response.status_code == 400, response.text
+    detail = response.json()["detail"]
+    assert "Widget" in detail
+    # The note's own number, not a database id: the note was never saved, so it
+    # is the number the series handed out.
+    assert detail.startswith("Can't return 10 Widget on credit note ")
+    number = detail.split("on credit note ", 1)[1].split(":", 1)[0]
+    assert number and not number.startswith("#"), detail
+    assert detail.endswith("stock is only 1.")
+    assert " #" not in detail
+    db_session.expire_all()
+    assert db_session.query(CreditNote).count() == 0

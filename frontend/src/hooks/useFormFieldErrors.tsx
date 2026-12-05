@@ -119,7 +119,22 @@ export function useFormFieldErrors({ revealFirst = true }: { revealFirst?: boole
     });
   });
 
-  return { errors, onInvalidCapture, flush };
+  /** Takes a field's message and mark away now, before it is valid (its text was changed, so the message is about the old one, #1252). */
+  const dismiss = useCallback((id: string) => {
+    marked.current.forEach((el) => {
+      if (el.id !== id) return;
+      clearMark(el);
+      marked.current.delete(el);
+    });
+    setErrors((current) => {
+      if (!(id in current)) return current;
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+  }, []);
+
+  return { errors, onInvalidCapture, flush, dismiss };
 }
 
 /**

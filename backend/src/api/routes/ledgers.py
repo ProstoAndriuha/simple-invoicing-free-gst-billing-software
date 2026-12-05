@@ -33,7 +33,7 @@ from src.models.delivery_challan import DeliveryChallan
 from src.models.user import User, UserRole
 from src.schemas.invoice import OutstandingInvoiceOut
 from src.schemas.ledger import LedgerDeletePreviewOut, LedgerDeleteWithEntriesOut, LedgerEntryCountsOut
-from src.schemas.ledger import DayBookEntry, DayBookOut, Gstr1B2BInvoice, Gstr1CategorySummary, Gstr1DocSummary, Gstr1HsnSummaryItem, Gstr1JsonExport, Gstr1Summary, Gstr1ValidationError, Gstr1ValidationResult, LedgerCreate, LedgerOut, LedgerStatementEntry, LedgerStatementInvoiceAllocation, LedgerStatementOut, PaginatedLedgerOut, TaxLedgerEntry, TaxLedgerOut, TaxLedgerTotals, TaxLiability, TaxLiabilityBucket
+from src.schemas.ledger import DayBookEntry, DayBookOut, Gstr1B2BInvoice, Gstr1CategorySummary, Gstr1DocSummary, Gstr1HsnSummaryItem, Gstr1JsonExport, Gstr1Summary, Gstr1ValidationError, Gstr1ValidationResult, LedgerCreate, LedgerOut, LedgerStatementEntry, LedgerStatementInvoiceAllocation, LedgerStatementOut, PaginatedLedgerOut, TaxLedgerEntry, TaxLedgerOut, TaxLedgerTotals, TaxLiability, TaxLiabilityBucket, stored_opening_balance
 from src.schemas.ledger_address import LedgerAddressCreate, LedgerAddressOut, LedgerAddressUpdate
 from src.services.credit_note_reporting import get_credit_note_ledger_summary
 from src.services.ledger_deletion import delete_ledger_with_entries, ledger_has_documents, preview_ledger_deletion
@@ -45,7 +45,7 @@ from src.services.invoice_payments import auto_allocate_outstanding_invoices, bu
 # _build_statement_html is re-exported for src.api.routes.email, which imports it
 # from here; the statement PDF itself is now rendered by src.services.share_documents.
 from src.services.pdf_templates import _build_day_book_html, _build_statement_html  # noqa: F401
-from src.services.pdf_templates.builders import _e
+from src.services.pdf_templates.builders import _e, _fmt_rate
 from src.services.share_documents import get_ledger as get_shared_ledger, render_statement_pdf
 from src.services.gst_tax_service import b2cl_limit, gstr1_section, india_now, invoice_filing_pos, is_b2cl_invoice, is_interstate_pos, needs_place_of_supply
 from src.services.uqc import hsn_uqc
@@ -153,7 +153,9 @@ def _sync_opening_balance(
   company_id: int | None = None,
 ) -> None:
   existing = _get_opening_balance_payment(db, ledger_id, company_id=company_id)
-  normalized = None if opening_balance is None or opening_balance == 0 else float(opening_balance)
+  # A value that rounds to zero in the Numeric(10, 2) column is no opening balance:
+  # 0.004 used to save a ₹0.00 voucher that blocked deleting the ledger (#1366).
+  normalized = None if opening_balance is None or stored_opening_balance(opening_balance) == 0 else float(opening_balance)
 
   if normalized is None:
     if existing is not None:
@@ -336,6 +338,9 @@ def _build_day_book_data(
       .options(joinedload(Payment.account))
       .filter(Payment.date >= period_start)
       .filter(Payment.date <= period_end)
+      # An opening balance is a carried-forward amount, not a transaction of the
+      # day, so it stays out of the Day Book rows and totals (#1365).
+      .filter(Payment.voucher_type != "opening_balance")
       .order_by(Payment.date.asc(), Payment.id.asc())
       .all()
     )
@@ -1249,6 +1254,7 @@ def update_ledger(
     company_id = getattr(active_company, "id", None)
     ledger = _get_ledger_or_404(db, ledger_id, company_id)
 
+    sent = payload.model_fields_set
     gst = payload.gst
     if gst:
         gst_owner_query = db.query(Ledger).filter(
@@ -1265,20 +1271,26 @@ def update_ledger(
     # what is saved; an explicit blank or null clears it.
     if "address" in payload.model_fields_set:
         ledger.address = payload.address
-    ledger.gst = gst
-    ledger.pan = payload.pan
-    ledger.party_type = payload.party_type
+    # Like address and phone: a field left out of the request keeps what is
+    # saved, so an API client or AI assistant that sends only the changed field
+    # does not wipe the GSTIN, PAN, email or bank details (#1348). An explicit
+    # null or "" still clears it.
+    if "gst" in sent:
+        ledger.gst = gst
+    if "pan" in sent:
+        ledger.pan = payload.pan
+    if "party_type" in sent:
+        ledger.party_type = payload.party_type
     if payload.tcs_declaration_received is not None:
         ledger.tcs_declaration_received = payload.tcs_declaration_received
     if "phone_number" in payload.model_fields_set:
         ledger.phone_number = payload.phone_number
-    ledger.email = payload.email.strip() if payload.email else None
-    ledger.website = payload.website.strip() if payload.website else None
-    ledger.bank_name = payload.bank_name.strip() if payload.bank_name else None
-    ledger.branch_name = payload.branch_name.strip() if payload.branch_name else None
-    ledger.account_name = payload.account_name.strip() if payload.account_name else None
-    ledger.account_number = payload.account_number.strip() if payload.account_number else None
-    ledger.ifsc_code = payload.ifsc_code.strip().upper() if payload.ifsc_code else None
+    for field in ("email", "website", "bank_name", "branch_name", "account_name", "account_number"):
+        if field in sent:
+            value = getattr(payload, field)
+            setattr(ledger, field, value.strip() if value else None)
+    if "ifsc_code" in sent:
+        ledger.ifsc_code = payload.ifsc_code.strip().upper() if payload.ifsc_code else None
     # A client that does not send the field keeps the stored opening balance; an explicit
     # null or 0 still removes it.
     if "opening_balance" in payload.model_fields_set:
@@ -1972,7 +1984,7 @@ def _build_tax_ledger_pdf_html(
             <td>{_e(entry.reference_number)}</td>
             <td class="party">{_e(entry.ledger_name)}</td>
             <td>{_e(entry.ledger_gst or '')}</td>
-            <td>{entry.gst_rate:.0f}%</td>
+            <td>{_fmt_rate(entry.gst_rate)}%</td>
             <td style="text-align:right">₹{entry.taxable_amount:,.2f}</td>
             <td style="text-align:right">₹{cgst:,.2f}</td>
             <td style="text-align:right">₹{sgst:,.2f}</td>

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { invoiceToastMessage } from '../../utils/invoiceToast';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
+import { shouldResetQuotationEntry } from '../../utils/quotationNavigation';
 import { Boxes, Lock, Plus, Repeat, Trash2 } from 'lucide-react';
 import axios from 'axios';
 import api, { getApiErrorCode, getApiErrorMessage } from '../../api/client';
@@ -14,7 +15,7 @@ import ProductCombobox from '../../components/ProductCombobox';
 import LedgerCombobox from '../../components/LedgerCombobox';
 import TaxInclusiveToggle from '../../components/TaxInclusiveToggle';
 import { prefersReducedMotion, revealComposerSetting } from '../../utils/composerSettingTarget';
-import formatCurrency, { plural } from '../../utils/formatting';
+import formatCurrency from '../../utils/formatting';
 import { computeInvoiceTotals, computeLineTotal, gstHeads, priceColumnLabel, priceIncludesGstExample, type InvoiceTotalLine } from '../../utils/invoiceTotals';
 import { tcsLabel } from '../../utils/tcs';
 import { toIsoDate } from '../../utils/dateRanges';
@@ -52,7 +53,7 @@ import { createQuotation, fetchConversionDraft, fetchQuotationById, updateQuotat
 import { quotationQueryKeys } from '../../features/quotations/queryKeys';
 import { convertDeliveryChallan, fetchChallanConversionDraft } from '../../features/deliveryChallans/api';
 import { deliveryChallanQueryKeys } from '../../features/deliveryChallans/queryKeys';
-import { hasComposerDocumentParam, isFirstRun, showBillTypeRow, voucherTypeOptions } from '../../utils/getStarted';
+import { hasComposerDocumentParam, isFirstRun, opensQuotationComposer, showBillTypeRow, urlPicksBillType, voucherTypeOptions } from '../../utils/getStarted';
 import { challanQuantityNotes, challanReferenceText, readChallanAlreadyInvoiced } from '../../utils/challanConversion';
 import {
   composerDocumentName,
@@ -71,7 +72,7 @@ import { invoiceQueryKeys } from '../../features/invoices/queryKeys';
 import { missingQuantity, readStockShortage } from '../../features/invoices/stockShortage';
 import { useFirstInvoiceTourStore } from '../../store/useFirstInvoiceTourStore';
 import ComposerNextStep from '../../components/ComposerNextStep';
-import { BillTypeRow, FirstCustomerHint, FirstItemButton, VoucherTypeSelect } from '../../components/ComposerFirstRun';
+import { BillTypeRow, ComposerInvoiceCount, FirstCustomerHint, FirstItemButton, VoucherTypeSelect } from '../../components/ComposerFirstRun';
 import { useCompanyHasInvoice } from '../../features/firstInvoiceTour/useCompanyHasInvoice';
 import { FIRST_INVOICE_QUERY_KEY } from '../../features/firstInvoiceTour/tourSteps';
 import { useInvoiceComposerStore } from '../../store/useInvoiceComposerStore';
@@ -89,18 +90,22 @@ import {
   initialLineDetails,
   keepLineDetailsOpen as keptLineDetailsOpen,
   lineDetailsOpen,
-  lineGstRate,
+  lineGstLabel,
   lineHasDetails,
   moreOptionsSummary,
   placeOfSupplyMode,
   toggleLineDetails,
   type LineDetailsState,
 } from './composerLayout';
-import { lineDroppedOnSave, lineEnterAction, lineEnterField, linesToSave } from './lineEntry';
+import { billHasUnsavedWork, lineDroppedOnSave, lineEnterAction, lineEnterField, linesToSave } from './lineEntry';
+import { reportUnsavedBill } from '../../lib/pageCompany';
 import { LineDetailsToggle, MORE_OPTIONS_ID, MoreOptionsToggle, PlaceOfSupplyLine, PricesIncludeGstNote } from './components/ComposerDisclosures';
 import { FieldError, useFormFieldErrors } from '../../hooks/useFormFieldErrors';
-import { matchTypedItem } from '../../components/typedItemMatch';
-import { itemNotice, itemProblem, linePickedWith, nextUnsavedLineId, priceAfterAdd, recheckTypedLines, sheetPriceFromLine, type TypedItemCheck } from './typedItem';
+import { matchTypedItem, type TypedItemMatch } from '../../components/typedItemMatch';
+import { runAfterPress, pressInProgress } from './afterPointerRelease';
+import { customerProblem, keepPickedLedger, ledgersMayBePartial, matchTypedLedger, needsServerLookup, type LedgerLookup } from '../../utils/typedLedgerMatch';
+import CustomerNotice from './components/CustomerNotice';
+import { itemNotice, itemProblem, linePickedWith, lineUnpicked, nextUnsavedLineId, priceAfterAdd, recheckTypedLines, sheetPriceFromLine, type TypedItemCheck } from './typedItem';
 import TypedItemNotice from './components/TypedItemNotice';
 import { createItem, lineDiscountType, type InvoiceFormItem } from './types';
 import { allowDecimalsPayload, canEditProducts } from './allowDecimals';
@@ -180,6 +185,12 @@ export default function InvoicesPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   /* First run (#1134): read once at mount, because ?new= is removed from the URL once applied. */
   const [urlPicksDocument] = useState(() => hasComposerDocumentParam(searchParams));
+  const [openedAsQuote, setOpenedAsQuote] = useState(() => opensQuotationComposer(searchParams));
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const previousLocationKey = useRef(location.key);
+  /* Copied and repeated bills (#1242) keep the Bill type row; other document params show the dropdown. */
+  const [urlPicksType] = useState(() => urlPicksBillType(searchParams));
   const [billTypeChanged, setBillTypeChanged] = useState(false);
   const companyHasInvoice = useCompanyHasInvoice();
   const selectedLedgerId = useInvoiceComposerStore((state) => state.selectedLedgerId);
@@ -299,6 +310,15 @@ export default function InvoicesPage() {
    *  tap, remembered as the showLineExtras pref; a line with a discount or a
    *  note shows them anyway. */
   const [lineDetails, setLineDetails] = useState<LineDetailsState>(() => initialLineDetails(initialPrefs.showLineExtras));
+  /* Another tab switching company asks before this tab reloads, and says so when
+     this bill would be lost (#1313). */
+  const editingSavedBill = editingInvoiceId !== null;
+  // A saved bill opened for editing always warns, even before anything is edited.
+  const unsavedBill = editingSavedBill || billHasUnsavedWork(selectedLedgerId, items);
+  useEffect(() => {
+    reportUnsavedBill('invoice-composer', unsavedBill, editingSavedBill);
+    return () => reportUnsavedBill('invoice-composer', false);
+  }, [unsavedBill, editingSavedBill]);
   /** The customer whose place of supply "Change" was tapped: the full field shows for them. */
   const [placeOfSupplyChangeFor, setPlaceOfSupplyChangeFor] = useState<string | null>(null);
   /** A control that a tap just revealed, focused once it is on the page. */
@@ -435,7 +455,9 @@ export default function InvoicesPage() {
     }
 
     setProducts(composerQuery.data.products);
-    setLedgers(composerQuery.data.ledgers);
+    const loadedLedgers = composerQuery.data.ledgers;
+    /* A customer picked from the server lookup while this loaded must not drop out of the list (#1350). */
+    setLedgers((current) => keepPickedLedger(loadedLedgers, current, useInvoiceComposerStore.getState().selectedLedgerId));
     setInvoiceTotal(composerQuery.data.invoiceTotal);
     setCompany(composerQuery.data.company);
     // No customer or product is chosen for the user: a pre-picked first ledger could be invoiced unnoticed.
@@ -527,8 +549,9 @@ export default function InvoicesPage() {
   useEffect(() => {
     const documentType = searchParams.get('new');
     if (documentType !== 'quotation' && documentType !== 'proforma') return;
+    setOpenedAsQuote(true);
     changeVoucherType(documentType);
-    setSearchParams((prev) => { prev.delete('new'); return prev; }, { replace: true });
+    setSearchParams((prev) => { prev.delete('new'); return prev; }, { replace: true, state: { keepQuoteEntry: true } });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
@@ -802,6 +825,22 @@ export default function InvoicesPage() {
   }
 
   /**
+   * The name in the box was typed over the picked item (#1374): the line has no
+   * item any more and works like a name that was never picked. A price still
+   * equal to the old item's catalogue price goes, so the new name is never
+   * billed at it; a price the person typed stays. Serials belonged to the old
+   * item: they wait in `droppedPick` until it comes back, and the line still
+   * counts as started, so a save can't drop it. `previous` is null for a
+   * saved line's item that isn't in the loaded products.
+   */
+  function unpickLine(itemId: number, previous: Product | null) {
+    setItems((current) => current.map((item) => (item.id === itemId
+      ? { ...lineUnpicked(item, previous?.price), autoFilled: false }
+      : item)));
+    forgetItemCheck(itemId);
+  }
+
+  /**
    * Puts a product on a line. Picked from the list, the line takes its catalogue
    * price. Picked by the page (an exact name, `byPage`), a price already typed
    * on the line stays (#1297).
@@ -836,10 +875,12 @@ export default function InvoicesPage() {
    * that several items match. With a partly loaded catalogue and no match, the
    * server is asked once first, and nothing shows until it answers.
    */
-  async function checkTypedName(itemId: number, text: string) {
+  async function checkTypedName(itemId: number, text: string, afterPress = false) {
     const name = text.trim();
     if (!name) return;
     const stillTyped = () => itemsRef.current.some((item) => item.id === itemId && !item.productId && (item.typedName ?? '').trim() === name);
+    /* The box was left by a press: it has ended by now, and the line may have changed since. */
+    if (afterPress && !stillTyped()) return;
     let match = matchTypedItem(name, products);
     if (match.kind === 'none' && productsMayBePartial) {
       setItemChecks((current) => ({ ...current, [itemId]: { name, result: 'pending' } }));
@@ -847,7 +888,17 @@ export default function InvoicesPage() {
       if (!stillTyped()) return;
       if (found === null) { forgetItemCheck(itemId); return; }
       match = matchTypedItem(name, [...found, ...products]);
+      /* The answer came while a finger was down: show it once the press ends. */
+      if (pressInProgress()) {
+        const answered = match;
+        runAfterPress(itemId, () => { if (stillTyped()) applyTypedMatch(itemId, name, answered); });
+        return;
+      }
     }
+    applyTypedMatch(itemId, name, match);
+  }
+
+  function applyTypedMatch(itemId: number, name: string, match: TypedItemMatch<Product>) {
     if (match.kind === 'exact') {
       adoptProduct(match.product);
       pickLineProduct(itemId, match.product, true);
@@ -857,6 +908,104 @@ export default function InvoicesPage() {
       setItemChecks((current) => ({ ...current, [itemId]: { name, result: 'unsaved' } }));
     }
   }
+
+  // ---------------------------------------------------------------------------
+  // A name typed into the Customer box and not picked (#1252)
+  // ---------------------------------------------------------------------------
+
+  /** The text in the Customer box while no customer is picked, and what the server said about it. */
+  const [customerText, setCustomerText] = useState('');
+  const customerTextRef = useRef('');
+  /** Set while the box drops its pick because the text was typed over (#1393): the id change must not wipe that text. */
+  const customerUnpickRef = useRef(false);
+  const [ledgerLookup, setLedgerLookup] = useState<LedgerLookup<Ledger>>();
+  const ledgerLookupsRef = useRef(new Map<string, Promise<Ledger[] | null>>());
+  const [customerFocus, setCustomerFocus] = useState({ id: 0, open: false });
+
+  /** The composer loads one page of 500 ledgers, so a longer list may hold a name it does not have. Until it has loaded, the list is empty, so a saved name must go to the server too. */
+  const ledgersPartial = ledgersMayBePartial(Boolean(composerQuery.data), ledgers.length);
+
+  /* A customer set from outside the box (the add sheet, a saved document) leaves no typed text behind. A pick dropped by typing over it keeps the text that was typed (#1393). */
+  useEffect(() => {
+    if (customerUnpickRef.current) { customerUnpickRef.current = false; return; }
+    customerTextRef.current = '';
+    setCustomerText('');
+  }, [selectedLedgerId]);
+
+  /**
+   * The text in the box was typed over the picked customer (#1393): nobody is
+   * picked any more, and the text is a typed name like any other (#1252). The
+   * GSTIN line, the ship-to choices and the place of supply line go with the
+   * pick. The box calls changeCustomerText with the text right after this.
+   */
+  function unpickCustomer() {
+    if (!useInvoiceComposerStore.getState().selectedLedgerId) return;
+    customerUnpickRef.current = true;
+    setSelectedLedgerId('');
+  }
+
+  function changeCustomerText(text: string) {
+    customerTextRef.current = text;
+    setCustomerText(text);
+    /* The message was about the old text. */
+    fieldErrors.dismiss('invoice-ledger');
+  }
+
+  /** Null when the search failed: then the box says it could not check the name, and offers no add button (#1252). */
+  function lookUpLedgerName(name: string): Promise<Ledger[] | null> {
+    const key = name.trim().toLowerCase();
+    let lookup = ledgerLookupsRef.current.get(key);
+    if (!lookup) {
+      lookup = api.get<{ items: Ledger[] }>('/ledgers/', { params: { page: 1, page_size: 30, search: name.trim() } })
+        .then((res) => res.data.items)
+        .catch(() => { ledgerLookupsRef.current.delete(key); return null; });
+      ledgerLookupsRef.current.set(key, lookup);
+    }
+    return lookup;
+  }
+
+  function pickCustomer(ledger: Ledger) {
+    setLedgers((current) => (current.some((entry) => entry.id === ledger.id) ? current : [...current, ledger]));
+    customerTextRef.current = '';
+    setCustomerText('');
+    setSelectedLedgerId(String(ledger.id));
+  }
+
+  /**
+   * The box was left holding a name, or Create invoice was pressed with one: an
+   * exact name is picked. With a partly loaded list and no match, the server is
+   * asked once first, and nothing is said about the name until it answers.
+   */
+  async function checkTypedCustomer(text: string, afterPress = false) {
+    const name = text.trim();
+    if (!name || useInvoiceComposerStore.getState().selectedLedgerId) return;
+    const stillTyped = () => customerTextRef.current.trim() === name && !useInvoiceComposerStore.getState().selectedLedgerId;
+    /* The box was left by a press: it has ended by now, and the text may have changed since (#1373). */
+    if (afterPress && !stillTyped()) return;
+    let match = matchTypedLedger(name, ledgers);
+    if (needsServerLookup(match, ledgersPartial)) {
+      setLedgerLookup({ name, found: null });
+      const found = await lookUpLedgerName(name);
+      if (!stillTyped()) return;
+      /* The answer came while a finger was down: show it once the press ends, as the item lines do (#1373). */
+      if (pressInProgress()) {
+        runAfterPress('customer', () => { if (stillTyped()) applyLedgerAnswer(name, found); });
+        return;
+      }
+      applyLedgerAnswer(name, found);
+      return;
+    }
+    if (match.kind === 'exact') pickCustomer(match.ledger);
+  }
+
+  function applyLedgerAnswer(name: string, found: Ledger[] | null) {
+    if (found === null) { setLedgerLookup({ name, found: null, failed: true }); return; }
+    setLedgerLookup({ name, found });
+    const match = matchTypedLedger(name, [...found, ...ledgers]);
+    if (match.kind === 'exact') pickCustomer(match.ledger);
+  }
+
+  const customerIssue = customerProblem(selectedLedgerId, customerText, ledgers, ledgerLookup, ledgersPartial);
 
   function lineItemProblem(item: InvoiceFormItem) {
     return itemProblem(item.productId, item.typedName, itemChecks[item.id]);
@@ -945,7 +1094,15 @@ export default function InvoicesPage() {
      (#1100). It is worked out from the state on each render, so fixing a field
      moves the strip on to the next problem, and the strip goes with the last. */
   const submitProblems: ComposerProblem[] = [];
-  if (fieldErrors.errors['invoice-ledger']) submitProblems.push({ kind: 'customer' });
+  if (fieldErrors.errors['invoice-ledger']) {
+    submitProblems.push(customerIssue?.kind === 'customer-unsaved'
+      ? { kind: 'customer-unsaved', name: customerIssue.name }
+      : customerIssue?.kind === 'customer-ambiguous'
+        ? { kind: 'customer-ambiguous', name: customerIssue.name, count: customerIssue.count }
+        : customerIssue?.kind === 'customer-lookup-failed'
+          ? { kind: 'customer-lookup-failed', name: customerIssue.name }
+          : { kind: 'customer' });
+  }
   items.forEach((item, index) => {
     LINE_FIELDS.forEach((field) => {
       const kind = shownLineProblem(item, field);
@@ -993,6 +1150,9 @@ export default function InvoicesPage() {
     if (!window.matchMedia('(pointer: fine)').matches) return;
     if (serialLine) {
       first.querySelector<HTMLInputElement>('input[id$="-serial-input"]')?.focus({ preventScroll: true });
+    } else if (first.id === 'invoice-ledger') {
+      /* Focus without the list, which would cover the message (#1252). */
+      setCustomerFocus((current) => ({ id: current.id + 1, open: false }));
     } else if (first.getAttribute('role') !== 'combobox' || first.dataset.focusOnError) {
       first.focus({ preventScroll: true });
     }
@@ -1096,7 +1256,7 @@ export default function InvoicesPage() {
       itemId = current[emptyIndex].id;
       /* The line keeps its quantity, discount and note. Its price is the sheet's, except on a purchase, where the typed price is the cost and stays. */
       commitItems(current.map((item, index) => (index === emptyIndex
-        ? { ...item, productId: String(product.id), unit_price: priceAfterAdd(item.unit_price, product.price, isSaleLike, Boolean(item.productId)), typedName: '', autoFilled: false }
+        ? { ...item, productId: String(product.id), unit_price: priceAfterAdd(item.unit_price, product.price, isSaleLike, Boolean(item.productId)), typedName: '', autoFilled: false, droppedPick: undefined }
         : item)));
     } else {
       itemId = lineForProduct(product).item.id;
@@ -1394,6 +1554,7 @@ export default function InvoicesPage() {
   }
 
   function startEditingQuotation(quotation: Quotation) {
+    setOpenedAsQuote(true);
     setError('');
     setSuccess('');
     setEditingInvoiceId(null);
@@ -1532,7 +1693,7 @@ export default function InvoicesPage() {
   /** Leave a quotation or challan edit or a conversion: the URL is what would bring it back. */
   function clearQuotationParams() {
     if (['edit_quotation', 'from_quotation', 'from_challan'].some((key) => searchParams.has(key))) {
-      setSearchParams((prev) => { prev.delete('edit_quotation'); prev.delete('from_quotation'); prev.delete('from_challan'); return prev; }, { replace: true });
+      setSearchParams((prev) => { prev.delete('edit_quotation'); prev.delete('from_quotation'); prev.delete('from_challan'); return prev; }, { replace: true, state: { keepQuoteEntry: true } });
     }
   }
 
@@ -1587,6 +1748,9 @@ export default function InvoicesPage() {
       return;
     }
 
+    // A history POP can reuse a composer opened as a quotation. The saved
+    // invoice owns its type and must never inherit the offer-only selector.
+    setOpenedAsQuote(false);
     setError('');
     setSuccess('');
     setEditingInvoiceId(invoice.id);
@@ -1661,6 +1825,7 @@ export default function InvoicesPage() {
       return false;
     }
 
+    setOpenedAsQuote(false);
     setError('');
     // A bill made from a series says so in its own notice that stays (#1225), not a toast.
     setSuccess(announce ? 'Invoice data loaded. Review and click Create Invoice to save.' : '');
@@ -1760,6 +1925,33 @@ export default function InvoicesPage() {
 
   async function handleSubmitInvoice(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    /* Read before any await below: React clears currentTarget once the event is handled. */
+    const form = event.currentTarget;
+
+    /* A name typed in the Customer box and not picked (#1252): an exact saved
+       name is picked first, and the save runs again once it is. Any other is
+       checked now (the box may not have been left, say with Ctrl+S). Text typed
+       over a picked customer drops the pick as it is typed (#1393), so the
+       text checked here is always the text shown. */
+    if (!selectedLedgerId && customerText.trim() !== '') {
+      const typedName = customerText.trim();
+      let customerMatch = matchTypedLedger(typedName, ledgers);
+      /* A saved name past the first 500 (#1373): ask the server, so one click saves there too. */
+      if (needsServerLookup(customerMatch, ledgersPartial)) {
+        const found = await lookUpLedgerName(typedName);
+        if (found !== null) customerMatch = matchTypedLedger(typedName, [...found, ...ledgers]);
+        const pickedNow = useInvoiceComposerStore.getState().selectedLedgerId;
+        const pickedThis = customerMatch.kind === 'exact' && pickedNow === String(customerMatch.ledger.id);
+        /* The text changed, or another customer was picked, while the server was asked: that is not what was saved. */
+        if (!pickedThis && (pickedNow || customerTextRef.current.trim() !== typedName)) return;
+      }
+      if (customerMatch.kind === 'exact') {
+        if (useInvoiceComposerStore.getState().selectedLedgerId !== String(customerMatch.ledger.id)) pickCustomer(customerMatch.ledger);
+        window.setTimeout(() => composerFormRef.current?.requestSubmit(), 0);
+        return;
+      }
+      void checkTypedCustomer(customerText);
+    }
 
     /* A name typed on a line and not picked (#1297): one that is exactly a saved
        item's name or SKU is picked first, and the save runs again once the line
@@ -1781,7 +1973,7 @@ export default function InvoicesPage() {
 
     /* The form has noValidate, so one tap checks the fields and the serials
        together and every reason shows at once, with no browser bubble. */
-    const fieldsValid = event.currentTarget.checkValidity();
+    const fieldsValid = form.checkValidity();
     fieldErrors.flush();
     const missingSerials = voucherType === 'sales' || voucherType === 'purchase'
       ? items.filter((item) => isTrackedLine(item) && item.serials.length === 0)
@@ -2075,8 +2267,19 @@ export default function InvoicesPage() {
   const [customerListOpen, setCustomerListOpen] = useState(false);
 
   const composerLocked = conversion !== null || challanConversion !== null || editingQuotation !== null || editingInvoiceId !== null;
+  useEffect(() => {
+    const reset = shouldResetQuotationEntry(
+      previousLocationKey.current, location.key, navigationType, searchParams,
+      openedAsQuote, composerLocked, location.state,
+    );
+    previousLocationKey.current = location.key;
+    if (!reset) return;
+    setOpenedAsQuote(false);
+    setVoucherType('sales');
+  }, [location.key, location.state, navigationType, searchParams, openedAsQuote, composerLocked]);
+
   const billTypeRow = showBillTypeRow({
-    urlPicksDocument,
+    urlPicksDocument: urlPicksType,
     voucherType,
     locked: composerLocked,
     changeChosen: billTypeChanged,
@@ -2120,7 +2323,7 @@ export default function InvoicesPage() {
             {savedDocumentsLabel(isQuote)}
           </Link>
         </div>
-        <div className="status-chip composer-hide-phone">{plural(invoiceTotal, 'invoice')} listed</div>
+        <ComposerInvoiceCount voucherType={voucherType} total={invoiceTotal} />
       </section>
 
       {/* Bills due to repeat (#1225): one line to the card in Invoice Feed. Not while
@@ -2295,12 +2498,14 @@ export default function InvoicesPage() {
                 <BillTypeRow onChange={() => setBillTypeChanged(true)} />
               ) : (
                 <VoucherTypeSelect
+                  openedAsQuote={openedAsQuote}
                   afterChange={billTypeChanged}
                   value={voucherType}
                   disabled={composerLocked}
                   onChange={(value) => changeVoucherType(value as ComposerVoucherType)}
                 >
                   {voucherTypeOptions({
+                    openedAsQuote,
                     firstRunChange: billTypeChanged && isFirstRun(companyHasInvoice) && !urlPicksDocument && !composerLocked,
                     allowOffers: !editingInvoiceId && !conversion && !challanConversion,
                   }).map((option) => (
@@ -2327,9 +2532,23 @@ export default function InvoicesPage() {
                   noun={counterparty.noun}
                   emptyHint={counterparty.firstHint}
                   focusOnce={focusCustomer}
+                  focusRequest={customerFocus}
+                  onTextChange={changeCustomerText}
+                  onLeaveUnpicked={(text) => runAfterPress('customer', () => void checkTypedCustomer(text, true))}
+                  deferLeave={(fn) => runAfterPress('customer', fn)}
+                  onUnpick={unpickCustomer}
                 />
                 {selectedLedger?.gst ? <p className="field-hint composer-show-phone composer-ledger-gstin">GSTIN {selectedLedger.gst}</p> : null}
-                <FieldError id="invoice-ledger" errors={fieldErrors.errors} />
+                {fieldErrors.errors['invoice-ledger'] && customerIssue ? (
+                  <CustomerNotice
+                    boxId="invoice-ledger"
+                    problem={customerIssue}
+                    noun={counterparty.noun}
+                    missingMessage={counterparty.missingMessage}
+                    onAdd={openCustomerSheetFromBox}
+                    onFocusBox={() => setCustomerFocus((current) => ({ id: current.id + 1, open: true }))}
+                  />
+                ) : null}
                 {composerQuery.data && ledgers.length === 0 && !customerListOpen ? <FirstCustomerHint /> : null}
                 {placeOfSupplyShown === 'line' ? (
                   <PlaceOfSupplyLine
@@ -2602,7 +2821,9 @@ export default function InvoicesPage() {
                           value={item.productId}
                           onChange={(_productId, newProduct, how) => pickLineProduct(item.id, newProduct, how === 'typed')}
                           onQueryChange={(text) => setTypedName(item.id, text)}
-                          onLeaveUnpicked={(text) => void checkTypedName(item.id, text)}
+                          onUnpick={(previous) => unpickLine(item.id, previous)}
+                          /* A press on a control below the box ends first, so the hint can't move it away (#1373). */
+                          onLeaveUnpicked={(text) => runAfterPress(item.id, () => void checkTypedName(item.id, text, true))}
                           /* "Pick one: …" is a 44px button under the box (4px gap); the list opens below it. */
                           listOffset={typedNotice?.problem.kind === 'item-ambiguous' ? 48 : 0}
                           onCreateNew={(name) => openProductCreateFromLine(name, item.id, sheetPriceFromLine(item, isSaleLike))}
@@ -2703,9 +2924,9 @@ export default function InvoicesPage() {
                             line and in the totals (#1214). "GST 5%" over the amount on a
                             phone, a GST and an Amount column wider (#1219). */}
                         <div className="line-item__price">
-                          <span className="line-item__gst">
-                            <span className="line-item__label">GST</span> <span>{lineGstRate(gstRate)}</span>
-                          </span>
+                          {selectedProduct ? (
+                            <span className="line-item__gst">{lineGstLabel(gstRate)}</span>
+                          ) : null}
                           <span className="line-item__amount">
                             <span className="line-item__label">Amount</span> <strong>{formatCurrency(lineTotal, activeCurrencyCode)}</strong>
                           </span>
@@ -3179,6 +3400,7 @@ export default function InvoicesPage() {
                   onClick={() => {
                     resetInvoiceForm();
                     clearQuotationParams();
+                    setOpenedAsQuote(false);
                     setVoucherType('sales');
                   }}
                 >
@@ -3221,6 +3443,7 @@ export default function InvoicesPage() {
           invoice={previewInvoice}
           onClose={() => setPreviewInvoice(null)}
           onError={(msg) => setError(msg)}
+          onSuccess={setSuccess}
           onPaymentRecorded={(message) => {
             setSuccess(message);
             refreshInvoicesAfterMutation();
@@ -3233,6 +3456,7 @@ export default function InvoicesPage() {
           quotation={previewQuotation}
           onClose={() => setPreviewQuotation(null)}
           onError={(msg) => setError(msg)}
+          onSuccess={setSuccess}
         />
       ) : null}
 

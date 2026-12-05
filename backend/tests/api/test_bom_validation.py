@@ -359,3 +359,97 @@ def test_bom_update_accepts_the_smallest_storable_quantity(client, db_session, q
     assert response.status_code == 200, response.text
     db_session.expire_all()
     assert db_session.get(BillOfMaterial, bom_entry.id).quantity_required >= Decimal("0.001")
+
+
+def test_produce_refuses_a_product_that_does_not_keep_stock(client, db_session):
+    """A producable product with maintain_inventory off must not get stock from a run (issue #1305)."""
+    finished, component, _ = _make_setup(db_session)
+    finished.maintain_inventory = False
+    db_session.commit()
+
+    response = client.post(
+        "/api/inventory/produce",
+        json={"product_id": finished.id, "quantity": 5},
+    )
+    assert response.status_code == 400, response.text
+    assert "does not keep stock" in response.json()["detail"]
+
+    db_session.expire_all()
+    assert (
+        db_session.query(Inventory)
+        .filter(Inventory.company_id == finished.company_id, Inventory.product_id == finished.id)
+        .first()
+    ) is None
+    # The component was not used up either.
+    assert (
+        db_session.query(Inventory)
+        .filter(Inventory.company_id == finished.company_id, Inventory.product_id == component.id)
+        .one()
+        .quantity
+    ) == Decimal("5")
+    assert db_session.query(ProductionTransaction).filter(ProductionTransaction.product_id == finished.id).count() == 0
+
+
+def _chair_setup(db_session, *, seat_stock="3", wheel_stock="20"):
+    company = CompanyProfile(name="Chair Co", address="123 Test St")
+    db_session.add(company)
+    db_session.flush()
+    chair = Product(
+        company_id=company.id, sku="CHAIR", name="Office Chair",
+        price=Decimal("100"), is_producable=True,
+    )
+    seat = Product(company_id=company.id, sku="SEAT", name="Seat", price=Decimal("5"))
+    wheels = Product(company_id=company.id, sku="WHEEL", name="Wheels", price=Decimal("1"))
+    db_session.add_all([chair, seat, wheels])
+    db_session.flush()
+    db_session.add_all([
+        BillOfMaterial(company_id=company.id, product_id=chair.id,
+                       component_product_id=seat.id, quantity_required=Decimal("1")),
+        BillOfMaterial(company_id=company.id, product_id=chair.id,
+                       component_product_id=wheels.id, quantity_required=Decimal("5")),
+    ])
+    if seat_stock is not None:
+        db_session.add(Inventory(company_id=company.id, product_id=seat.id,
+                                 quantity=Decimal(seat_stock)))
+    db_session.add(Inventory(company_id=company.id, product_id=wheels.id,
+                             quantity=Decimal(wheel_stock)))
+    db_session.commit()
+    return chair
+
+
+def test_bom_response_carries_each_components_stock(client, db_session):
+    """The Produce page shows stock beside need from this one response (#1342)."""
+    chair = _chair_setup(db_session, seat_stock=None)
+
+    response = client.get(f"/api/bom/product/{chair.id}")
+
+    assert response.status_code == 200, response.text
+    parts = {row["component_name"]: row for row in response.json()}
+    assert parts["Seat"]["component_stock"] == 0  # no stock record
+    assert parts["Wheels"]["component_stock"] == 20
+    assert parts["Wheels"]["component_maintain_inventory"] is True
+
+
+def test_produce_refusal_names_every_short_part(client, db_session):
+    chair = _chair_setup(db_session)
+
+    response = client.post(
+        "/api/inventory/produce", json={"product_id": chair.id, "quantity": 100}
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == (
+        "Not enough Seat: 3 in stock, 100 needed. "
+        "Not enough Wheels: 20 in stock, 500 needed."
+    )
+
+
+def test_produce_refusal_for_part_with_no_stock_record(client, db_session):
+    chair = _chair_setup(db_session, seat_stock=None)
+
+    response = client.post(
+        "/api/inventory/produce", json={"product_id": chair.id, "quantity": 1}
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Seat has no stock yet. Add stock first."

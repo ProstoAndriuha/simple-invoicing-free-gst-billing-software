@@ -72,7 +72,7 @@ describe('LineDetailsToggle', () => {
 /* The composer renders its form only after data loads (effects), which
    renderToString cannot run, so where each control sits is checked in the source. */
 describe('composer layout, issue 1214', () => {
-  const source = readFileSync(fileURLToPath(new URL('../InvoicesPageView.tsx', import.meta.url)), 'utf8');
+  const source = readFileSync(fileURLToPath(new URL('../InvoicesPageView.tsx', import.meta.url)), 'utf8').replace(/\r\n/g, '\n');
   const at = (needle: string) => {
     const index = source.indexOf(needle);
     expect(index, needle).toBeGreaterThan(-1);
@@ -121,7 +121,7 @@ describe('composer layout, issue 1214', () => {
 });
 
 describe('composer item line, issue 1219', () => {
-  const source = readFileSync(fileURLToPath(new URL('../InvoicesPageView.tsx', import.meta.url)), 'utf8');
+  const source = readFileSync(fileURLToPath(new URL('../InvoicesPageView.tsx', import.meta.url)), 'utf8').replace(/\r\n/g, '\n');
 
   it('labels the item box "Item N" for screen readers only, with the new placeholder', () => {
     expect(source).toContain('className="sr-only">Item {index + 1}</label>');

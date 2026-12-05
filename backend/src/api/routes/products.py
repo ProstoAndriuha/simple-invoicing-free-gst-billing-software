@@ -46,7 +46,7 @@ from src.api.search import contains_pattern
 from src.core.analytics import distinct_id_for, track
 from src.core.csv_decoding import CsvDecodeError, decode_csv_upload
 from src.core.document_limits import MONEY_STORAGE_CUTOFF, QUANTITY_STORAGE_CUTOFF
-from src.core.validation import hsn_sac_warning, normalize_hsn_sac
+from src.core.validation import hsn_sac_warning, normalize_hsn_sac, validate_product_gst_rate
 from src.services.marketplace.listings import (
     push_resync_to_marketplace,
     resync_listings_for_product,
@@ -54,6 +54,13 @@ from src.services.marketplace.listings import (
 from src.services.serial_service import SerialManager
 
 router = APIRouter()
+
+
+def _require_gst_rate(rate, company: CompanyProfile, *, previous_rate=None) -> None:
+    try:
+        validate_product_gst_rate(rate, company.gst, previous_rate=previous_rate)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _is_whole_number(value: float) -> bool:
@@ -108,6 +115,8 @@ def create_product(
 ):
     if not 0 <= payload.gst_rate <= 100:
         raise HTTPException(status_code=400, detail="GST rate must be between 0 and 100")
+
+    _require_gst_rate(payload.gst_rate, active_company)
 
     if payload.sku:
         sku = payload.sku.upper()
@@ -259,6 +268,8 @@ def update_product(
     product = db.query(Product).filter(Product.id == product_id, Product.company_id == active_company.id).first()
     if not product:
         raise HTTPException(status_code=404, detail=f"Product {product_id} not found")
+
+    _require_gst_rate(payload.gst_rate, active_company, previous_rate=product.gst_rate)
 
     if payload.sku:
         sku = payload.sku.upper()
@@ -818,6 +829,7 @@ def update_product_with_inventory(
     if payload.gst_rate is not None:
         if not 0 <= payload.gst_rate <= 100:
             raise HTTPException(status_code=400, detail="GST rate must be between 0 and 100")
+        _require_gst_rate(payload.gst_rate, active_company, previous_rate=product.gst_rate)
         product.gst_rate = payload.gst_rate
     if payload.unit is not None:
         product.unit = payload.unit.strip()
@@ -1226,11 +1238,6 @@ def _import_csv_from_content(
             errors.append({"row": row_num, "message": f"Invalid HSN Code for {sku}: must be 4, 6 or 8 digits"})
             continue
 
-        # Saved all the same, like the serial-tracked stock note below.
-        hsn_warning = hsn_sac_warning(hsn_sac)
-        if hsn_warning:
-            errors.append({"row": row_num, "message": f"{sku} was saved. {hsn_warning}"})
-
         existing = (
             db.query(Product)
             .filter(
@@ -1239,6 +1246,21 @@ def _import_csv_from_content(
             )
             .first()
         )
+
+        try:
+            if not existing or has_tax_column:
+                validate_product_gst_rate(
+                    gst_rate, active_company.gst,
+                    previous_rate=existing.gst_rate if existing else None,
+                )
+        except ValueError as exc:
+            errors.append({"row": row_num, "message": f"Invalid Tax for {sku}: {exc}"})
+            continue
+
+        # Saved all the same, like the serial-tracked stock note below.
+        hsn_warning = hsn_sac_warning(hsn_sac)
+        if hsn_warning:
+            errors.append({"row": row_num, "message": f"{sku} was saved. {hsn_warning}"})
 
         if existing:
             if not existing.allow_decimal and not _is_whole_number(stock):

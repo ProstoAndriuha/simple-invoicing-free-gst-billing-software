@@ -13,8 +13,10 @@ from decimal import Decimal
 
 logger = logging.getLogger(__name__)
 
+from src.services.line_serials import serials_by_line
 from src.services.pdf_paper import Paper, is_thermal, render_pdf, resolve_paper
 from src.services.pdf_templates.thermal_template import build_thermal_copies, thermal_invoice_doc
+from src.services.pdf_templates.invoice_design import design_for
 
 from src.db.session import get_db
 from src.models.company_account import CompanyAccount
@@ -106,8 +108,9 @@ def _enrich_items_with_serials(invoices: list[Invoice], db: Session) -> None:
     serials_by_invoice = SerialManager(db).serials_for_invoices(invoices)
     for inv in invoices:
         by_product = serials_by_invoice.get(inv.id, {})
-        for item in (inv.items or []):
-            setattr(item, "serial_numbers", by_product.get(item.product_id, []))
+        items = list(inv.items or [])
+        for item, codes in zip(items, serials_by_line(items, by_product)):
+            setattr(item, "serial_numbers", codes)
 
 
 def _to_invoice_out(
@@ -857,6 +860,9 @@ def update_invoice(
                 )
 
         processor = InvoiceProcessor(db)
+        previous_gst_lines = (
+            processor.legacy_gst_lines(invoice.items) if invoice.voucher_type == "sales" else None
+        )
         # Lines billed before "Track serials" was switched on carry none, and
         # keep carrying none (#1068). Read now: the old lines go below.
         unserialed = processor.serials.unserialed_products(invoice)
@@ -873,6 +879,11 @@ def update_invoice(
             invoice_id=invoice.id,
             unserialed=unserialed,
         )
+        if payload.voucher_type == "sales":
+            processor.validate_gst_rates(
+                processor.resolve_items(payload.items, active_company.id), active_company,
+                previous_lines=previous_gst_lines,
+            )
         processor.apply_serial_delta_for_update(
             invoice,
             payload,
@@ -896,6 +907,7 @@ def update_invoice(
             regenerate_number=False,
             apply_inventory_changes=False,
             stock_policy=stock_policy,
+            previous_gst_lines=previous_gst_lines,
             unserialed=unserialed,
         )
         db.commit()
@@ -911,7 +923,7 @@ def update_invoice(
         _enrich_items_with_product_names([invoice], db, active_company.id)
         _enrich_items_with_serials([invoice], db)
         result = _to_invoice_out(invoice, payment_summary=summary)
-        result.warnings = warnings
+        result.warnings = warnings + processor.purchase_gst_warnings(invoice, active_company)
     except HTTPException:
         db.rollback()
         raise
@@ -953,13 +965,13 @@ def _build_invoice_pdf(invoice: Invoice, products: list[Product], invoice_bank_a
         )
         return BytesIO(render_pdf(build_thermal_copies([doc], paper), paper))
     show_sku = active_company.show_sku_on_pdf if active_company else True
-    html = _build_invoice_html(invoice, products, invoice_bank_accounts, copy_label=_copy_label(1), show_sku=show_sku, serials=serials, pay_qr_html=pay_qr_html, settlement=settlement, paper=paper)
+    html = _build_invoice_html(invoice, products, invoice_bank_accounts, copy_label=_copy_label(1), show_sku=show_sku, serials=serials, pay_qr_html=pay_qr_html, settlement=settlement, paper=paper, design=design_for(active_company))
     return BytesIO(render_pdf(html, paper))
 
 
 def _build_multi_copy_invoice_pdf(invoice: Invoice, products: list[Product], invoice_bank_accounts: list[CompanyAccount], copies: int, active_company: CompanyProfile | None = None, serials: dict[int, list[str]] | None = None, pay_qr_html: str = "", settlement: dict[str, float] | None = None) -> BytesIO:
     show_sku = active_company.show_sku_on_pdf if active_company else True
-    html = _build_multi_copy_invoice_html(invoice, products, invoice_bank_accounts, copies, show_sku=show_sku, serials=serials, pay_qr_html=pay_qr_html, settlement=settlement)
+    html = _build_multi_copy_invoice_html(invoice, products, invoice_bank_accounts, copies, show_sku=show_sku, serials=serials, pay_qr_html=pay_qr_html, settlement=settlement, design=design_for(active_company))
     return BytesIO(render_pdf(html))
 
 
@@ -1091,10 +1103,12 @@ def restore_invoice(
         require_restorable(db, source_quotation, invoice)
         require_challan_restorable(db, source_challan, invoice)
         processor = InvoiceProcessor(db)
-        processor.restore_serials(invoice, company_id=active_company.id)
+        serial_units = processor.restore_serials(invoice, company_id=active_company.id)
         # Release the challan's hold before the invoice takes its own goods out.
         close_challan_after_invoice_restored(db, source_challan, invoice)
-        processor.restore_inventory(invoice, company_id=active_company.id)
+        processor.restore_inventory(
+            invoice, company_id=active_company.id, serial_units=serial_units
+        )
         invoice.status = "active"
         invoice.cancelled_at = None
         close_after_invoice_restored(source_quotation)

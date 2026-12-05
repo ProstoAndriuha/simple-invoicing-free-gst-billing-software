@@ -6,6 +6,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from src.core.document_limits import QUANTITY_STORAGE_CUTOFF
+from src.core.validation import gst_rate_warning
 from src.models.buyer import Buyer as Ledger
 from src.models.credit_note import CreditNote, CreditNoteInvoiceRef, CreditNoteItem
 from src.models.inventory import Inventory
@@ -24,7 +25,7 @@ from src.services.gst_tax_service import (
     invoice_is_interstate,
     money as _money,
 )
-from src.services.inventory_service import InventoryManager, defer_shortfall
+from src.services.inventory_service import InventoryManager, defer_shortfall, shortfall_detail
 from src.services.company_access import company_scope
 from src.services.invoice_discounts import DiscountedLine, discounted_line_amounts
 
@@ -70,6 +71,7 @@ def _change_inventory_quantity(
     *,
     context: str,
     company_id: int | None = None,
+    document: str | None = None,
 ) -> None:
     inventory_query = db.query(Inventory).filter(Inventory.product_id == product_id)
     if company_id is not None:
@@ -82,7 +84,21 @@ def _change_inventory_quantity(
 
     new_quantity = Decimal(str(inventory.quantity)) + quantity_delta
     if new_quantity < 0 and not defer_shortfall(db, product_id):
-        raise HTTPException(status_code=400, detail=f"Insufficient inventory while {context}")
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                shortfall_detail(
+                    "return",
+                    document,
+                    inventory.product.name if inventory.product else None,
+                    Decimal(str(inventory.quantity)),
+                    -Decimal(str(quantity_delta)),
+                    context,
+                )
+                if document
+                else f"Insufficient inventory while {context}"
+            ),
+        )
     if new_quantity >= Decimal(str(QUANTITY_STORAGE_CUTOFF)):
         raise HTTPException(
             status_code=400,
@@ -446,6 +462,15 @@ def create_credit_note(
             warning = section34_warning(cn_date, inv.invoice_date, inv.invoice_number or f"#{inv.id}")
             if warning:
                 gst_warnings.append(warning)
+        for item in payload.items:
+            source = invoice_item_map[item.invoice_item_id]
+            warning = gst_rate_warning(source.gst_rate)
+            if (source.invoice.company_gst or "").strip() and warning:
+                gst_warnings.append(
+                    f"Invoice {source.invoice.invoice_number}, item #{source.id}: {warning} "
+                    "Correct the invoice first; if this note is saved, cancel it before editing "
+                    "the invoice and then raise the note again. GSTR-1 export remains blocked."
+                )
     dated_fy = get_fy_for_date(db, cn_date, company_id=company_id)
     if dated_fy:
         fy = dated_fy
@@ -700,6 +725,7 @@ def create_credit_note(
                     if direction == "inward"
                     else f"creating return credit note {cn.id}"
                 ),
+                document=cn.credit_note_number or f"#{cn.id}",
                 **kwargs,
             )
 

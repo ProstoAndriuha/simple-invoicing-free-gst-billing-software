@@ -1269,3 +1269,101 @@ def test_a_serial_of_exactly_64_characters_is_accepted(client, db_session):
     _create_invoice(client, ledger_id, "purchase", product_id, 1, [code])
     db_session.expire_all()
     assert [row.serial_number for row in db_session.query(ProductSerial).filter(ProductSerial.product_id == product_id)] == [code]
+
+
+# ---------------------------------------------------------------------------
+# A cancelled sale keeps the serials it billed (#1302)
+# ---------------------------------------------------------------------------
+
+def _resold_after_cancel(client, db_session, sku):
+    """Sell RZ1 on A, cancel A, sell RZ1 on B: the unit's link now points at B."""
+    supplier_id = _create_ledger(client, name=f"{sku} Supplier")
+    customer_id = _create_ledger(client, name=f"{sku} Customer", gst="27ABCDE9999F1ZW")
+    product_id = _create_product(client, db_session, sku=sku)
+    _stock_of(client, supplier_id, product_id, ["RZ1"])
+
+    first = _create_invoice(client, customer_id, "sales", product_id, 1, ["RZ1"])
+    assert client.delete(f"/api/invoices/{first['id']}").status_code == 200
+    second = _create_invoice(client, customer_id, "sales", product_id, 1, ["RZ1"])
+    return product_id, first, second
+
+
+def test_a_cancelled_sale_restores_its_serial_after_a_later_sale_of_the_unit_is_cancelled(client, db_session):
+    product_id, first, second = _resold_after_cancel(client, db_session, "SER-1302-RESTORE")
+    assert client.delete(f"/api/invoices/{second['id']}").status_code == 200
+    assert _serial_row(db_session, "RZ1").status == STATUS_IN_STOCK
+    assert assert_serial_invariant(db_session, product_id) == 1
+
+    restore = client.post(f"/api/invoices/{first['id']}/restore")
+    assert restore.status_code == 200, restore.text
+
+    row = _serial_row(db_session, "RZ1")
+    assert row.status == STATUS_SOLD
+    assert row.sales_invoice_id == first["id"]
+    assert assert_serial_invariant(db_session, product_id) == 0
+    assert _line_serials(client.get(f"/api/invoices/{first['id']}").json()) == ["RZ1"]
+
+    # The later sale, still cancelled, keeps its record too, and cannot take the
+    # unit back while the restored invoice holds it.
+    assert _line_serials(client.get(f"/api/invoices/{second['id']}").json()) == ["RZ1"]
+    refused = client.post(f"/api/invoices/{second['id']}/restore")
+    assert refused.status_code == 400, refused.text
+    assert "RZ1" in refused.json()["detail"]
+    assert first["invoice_number"] in refused.json()["detail"]
+    assert assert_serial_invariant(db_session, product_id) == 0
+
+
+def test_restoring_a_cancelled_sale_whose_unit_is_sold_on_a_live_invoice_names_that_invoice(client, db_session):
+    product_id, first, second = _resold_after_cancel(client, db_session, "SER-1302-LIVE")
+
+    refused = client.post(f"/api/invoices/{first['id']}/restore")
+    assert refused.status_code == 400, refused.text
+    assert "RZ1" in refused.json()["detail"]
+    assert second["invoice_number"] in refused.json()["detail"]
+
+    row = _serial_row(db_session, "RZ1")
+    assert row.status == STATUS_SOLD
+    assert row.sales_invoice_id == second["id"]
+    assert assert_serial_invariant(db_session, product_id) == 0
+
+
+def test_a_cancelled_sale_still_shows_its_serial_after_the_unit_is_sold_again(client, db_session):
+    _product_id, first, _second = _resold_after_cancel(client, db_session, "SER-1302-SHOW")
+
+    detail = client.get(f"/api/invoices/{first['id']}")
+    assert detail.status_code == 200, detail.text
+    assert _line_serials(detail.json()) == ["RZ1"]
+
+    listing = client.get("/api/invoices/", params={"voucher_type": "sales", "show_cancelled": True})
+    assert listing.status_code == 200, listing.text
+    listed = [inv for inv in listing.json()["items"] if inv["id"] == first["id"]]
+    assert len(listed) == 1
+    assert _line_serials(listed[0]) == ["RZ1"]
+
+    pdf = client.get(f"/api/invoices/{first['id']}/pdf")
+    assert pdf.status_code == 200, pdf.text
+
+
+def test_a_cancelled_sale_line_with_no_record_restores_from_the_linked_units_as_before(client, db_session):
+    """A line saved before #1302 (billed_serials NULL) keeps the old rule."""
+    from src.models.invoice import InvoiceItem
+
+    supplier_id = _create_ledger(client, name="Legacy Restore Supplier")
+    customer_id = _create_ledger(client, name="Legacy Restore Customer", gst="27ABCDE9999F1ZW")
+    product_id = _create_product(client, db_session, sku="SER-1302-LEGACY")
+    _stock_of(client, supplier_id, product_id, ["RZ1"])
+    sale = _create_invoice(client, customer_id, "sales", product_id, 1, ["RZ1"])
+    assert client.delete(f"/api/invoices/{sale['id']}").status_code == 200
+
+    db_session.query(InvoiceItem).filter(InvoiceItem.invoice_id == sale["id"]).update(
+        {InvoiceItem.billed_serials: None}
+    )
+    db_session.commit()
+    assert _line_serials(client.get(f"/api/invoices/{sale['id']}").json()) == ["RZ1"]
+
+    restore = client.post(f"/api/invoices/{sale['id']}/restore")
+    assert restore.status_code == 200, restore.text
+    row = _serial_row(db_session, "RZ1")
+    assert row.status == STATUS_SOLD
+    assert row.sales_invoice_id == sale["id"]
+    assert assert_serial_invariant(db_session, product_id) == 0

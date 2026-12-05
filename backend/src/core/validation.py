@@ -1,4 +1,5 @@
 import re
+from decimal import Decimal, ROUND_HALF_UP
 from functools import lru_cache
 from pathlib import Path
 
@@ -146,6 +147,31 @@ def is_gst_rate_slab(rate: float | None) -> bool:
     if rate is None:
         return False
     return any(abs(float(rate) - slab) < 0.001 for slab in GST_RATE_SLABS)
+
+
+def stored_gst_rate(rate) -> Decimal:
+    """Compare rates at NUMERIC(5, 2)'s precision, including before a flush."""
+    return Decimal(str(rate or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def gst_rate_warning(rate) -> str | None:
+    """A shared entry warning using the same slabs as GSTR-1 validation."""
+    rounded = stored_gst_rate(rate)
+    if is_gst_rate_slab(rounded):
+        return None
+    allowed = ", ".join(f"{slab:g}" for slab in GST_RATE_SLABS)
+    return f"{rounded:g}% is not a GST slab. Allowed rates (%): {allowed}."
+
+
+def validate_product_gst_rate(rate, company_gst: str | None, *, previous_rate=None) -> None:
+    """Registered companies may keep, but not introduce, legacy product rates."""
+    if not (company_gst or "").strip():
+        return
+    if previous_rate is not None and stored_gst_rate(rate) == stored_gst_rate(previous_rate):
+        return
+    warning = gst_rate_warning(rate)
+    if warning:
+        raise ValueError(warning)
 
 
 def normalize_pan(value: str | None) -> str | None:

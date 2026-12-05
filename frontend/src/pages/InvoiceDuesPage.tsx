@@ -457,6 +457,7 @@ export default function InvoiceDuesPage() {
           invoice={previewInvoice}
           onClose={() => setPreviewInvoice(null)}
           onError={(message) => setError(message)}
+          onSuccess={setPaymentSuccess}
           onPaymentRecorded={handlePaymentRecorded}
         />
       ) : null}

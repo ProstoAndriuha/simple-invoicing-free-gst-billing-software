@@ -342,7 +342,7 @@ class TestCreateCreditNoteValidation:
              patch("src.services.credit_note._change_inventory_quantity") as mock_change_inventory:
             create_credit_note(payload, db, current_user_id=1)
 
-        mock_change_inventory.assert_called_once_with(db, 22, 2, context=ANY)
+        mock_change_inventory.assert_called_once_with(db, 22, 2, context=ANY, document=ANY)
 
     def test_discount_credit_note_splits_inclusive_tax(self):
         ledger = make_ledger(id=1)
@@ -764,7 +764,7 @@ class TestInwardCreditNotes:
              patch("src.services.credit_note._change_inventory_quantity") as mock_change_inventory:
             create_credit_note(self._inward_payload(), db, current_user_id=1)
 
-        mock_change_inventory.assert_called_once_with(db, 22, Decimal("-2"), context=ANY)
+        mock_change_inventory.assert_called_once_with(db, 22, Decimal("-2"), context=ANY, document=ANY)
 
     def test_duplicate_supplier_note_for_the_same_ledger_is_rejected(self):
         ledger = make_ledger(id=1)

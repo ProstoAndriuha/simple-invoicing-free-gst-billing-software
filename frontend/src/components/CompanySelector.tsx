@@ -4,6 +4,7 @@ import axios from 'axios';
 import { useQuery } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'framer-motion';
 import api, { getApiErrorMessage } from '../api/client';
+import { adoptCompanyId } from '../lib/pageCompany';
 import ModalCloseButton from './ModalCloseButton';
 import { useEscapeClose } from '../hooks/useEscapeClose';
 import { GSTIN_LENGTH, gstinError } from '../utils/gstin';
@@ -82,7 +83,7 @@ export default function CompanySelector({ onDialogOpen, onDialogClose }: {
     setCompanyError('');
     try {
       const res = await api.post<CompanySelectOut>(`/company/select/${companyId}`);
-      localStorage.setItem('active_company_id', String(res.data.active_company_id));
+      adoptCompanyId(String(res.data.active_company_id));
       window.location.reload();
     } catch (error) {
       setCompanyError(getApiErrorMessage(error, 'Failed to switch company'));

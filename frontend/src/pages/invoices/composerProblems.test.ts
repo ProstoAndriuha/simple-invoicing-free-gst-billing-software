@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  lookupFailedCustomerMessage,
+  lookupFailedCustomerSentence,
+  addCustomerButtonLabel,
   addItemButtonLabel,
+  ambiguousCustomerMessage,
+  unsavedCustomerMessage,
   ambiguousItemMessage,
   billDiscountProblem,
   composerSubmitReason,
@@ -317,5 +322,58 @@ describe('a name typed on a line and not picked (#1297)', () => {
   it('keeps a line\'s item problem before its quantity and price', () => {
     expect(inPageOrder([{ kind: 'price-min', line: 2 }, { kind: 'item-unsaved', line: 2, name: 'X' }]).map((problem) => problem.kind))
       .toEqual(['item-unsaved', 'price-min']);
+  });
+});
+
+/* #1252: a name typed in the Customer (or Supplier) box and not picked. */
+describe('typed customer name', () => {
+  it('words the unsaved name, its button and the matches', () => {
+    expect(unsavedCustomerMessage('Sharma Ji')).toBe('“Sharma Ji” isn\'t saved yet.');
+    expect(addCustomerButtonLabel('Sharma Ji')).toBe('Add “Sharma Ji” as a new customer');
+    expect(addCustomerButtonLabel('Sharma Ji', 'supplier')).toBe('Add “Sharma Ji” as a new supplier');
+    expect(ambiguousCustomerMessage('Ramesh', 2)).toBe('Pick one: 2 customers match “Ramesh”.');
+    expect(ambiguousCustomerMessage('Ramesh', 3, 'supplier')).toBe('Pick one: 3 suppliers match “Ramesh”.');
+    expect(ambiguousCustomerMessage('Gupta', 1)).toBe('1 customer matches “Gupta”. Pick it from the list.');
+  });
+
+  it('cuts a long name to 40 characters and an ellipsis', () => {
+    const long = 'A'.repeat(45);
+    expect(unsavedCustomerMessage(long)).toBe(`“${'A'.repeat(40)}…” isn't saved yet.`);
+  });
+
+  it('says the same in the bar, short, with the count of the rest', () => {
+    expect(composerSubmitReason([{ kind: 'customer-unsaved', name: 'Sharma Ji' }])).toBe('“Sharma Ji” isn\'t saved yet.');
+    expect(composerSubmitReason([{ kind: 'customer-unsaved', name: 'Sharma Ji' }, { kind: 'product', line: 1 }]))
+      .toBe('“Sharma Ji” isn\'t saved yet, and 1 more to fix.');
+    expect(composerSubmitReason([{ kind: 'customer-ambiguous', name: 'Ramesh', count: 2 }, { kind: 'product', line: 1 }]))
+      .toBe('Pick one: 2 customers match “Ramesh”, and 1 more to fix.');
+    expect(composerSubmitReason([{ kind: 'customer-ambiguous', name: 'Ramesh', count: 2 }], 'supplier'))
+      .toBe('Pick one: 2 suppliers match “Ramesh”.');
+  });
+
+  it('keeps the bar of an empty box as it was', () => {
+    expect(composerSubmitReason([{ kind: 'customer' }])).toBe('Choose a customer.');
+  });
+
+  it('puts the customer first, before the lines', () => {
+    const order = inPageOrder([{ kind: 'price-min', line: 1 }, { kind: 'customer-unsaved', name: 'X' }, { kind: 'product', line: 1 }]);
+    expect(order.map((problem) => problem.kind)).toEqual(['customer-unsaved', 'product', 'price-min']);
+  });
+});
+
+/* #1393 point 6: the bar says what the field says when the customer lookup failed. Agent notes, test 5. */
+describe('a failed customer lookup in the bar', () => {
+  it('is the field\'s first sentence, as the other bar lines', () => {
+    expect(composerSubmitReason([{ kind: 'customer-lookup-failed', name: 'Patel Brothers' }])).toBe('Couldn\'t check “Patel Brothers”.');
+    expect(lookupFailedCustomerMessage('Patel Brothers').startsWith(`${lookupFailedCustomerSentence('Patel Brothers')}.`)).toBe(true);
+  });
+
+  it('comes first, with the customer\'s other problems', () => {
+    const order = inPageOrder([{ kind: 'product', line: 1 }, { kind: 'customer-lookup-failed', name: 'X' }]);
+    expect(order.map((problem) => problem.kind)).toEqual(['customer-lookup-failed', 'product']);
+  });
+
+  it('a supplier bill says the same', () => {
+    expect(composerSubmitReason([{ kind: 'customer-lookup-failed', name: 'Patel Brothers' }], 'supplier')).toBe('Couldn\'t check “Patel Brothers”.');
   });
 });

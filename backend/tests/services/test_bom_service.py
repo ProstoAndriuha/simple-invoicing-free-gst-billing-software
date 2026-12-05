@@ -301,7 +301,7 @@ class TestValidateBomAvailability:
         )
 
         assert valid is False
-        assert message == "Insufficient inventory for RAW: need 4.000, have 3.999"
+        assert message == "Not enough RAW: 3.999 in stock, 4 needed."
 
     def test_checks_every_component(self, db_session, company):
         product = make_product(db_session, company.id, "FINISHED", is_producable=True)
@@ -317,22 +317,44 @@ class TestValidateBomAvailability:
         )
 
         assert valid is False
-        assert message.startswith("Insufficient inventory for SECOND:")
+        assert message == "Not enough SECOND: 0 in stock, 1 needed."
+
+    def test_names_every_short_part_with_plain_numbers(self, db_session, company):
+        product = make_product(db_session, company.id, "CHAIR", is_producable=True)
+        seat = make_product(db_session, company.id, "SEAT")
+        wheels = make_product(db_session, company.id, "WHEEL")
+        legs = make_product(db_session, company.id, "LEG")
+        add_component(db_session, company.id, product.id, seat.id, "1")
+        add_component(db_session, company.id, product.id, wheels.id, "5")
+        add_component(db_session, company.id, product.id, legs.id, "1")
+        make_inventory(db_session, company.id, seat.id, "3.000")
+        make_inventory(db_session, company.id, wheels.id, "20")
+
+        valid, message = validate_bom_availability(
+            db_session, company.id, product.id, Decimal("100")
+        )
+
+        assert valid is False
+        assert message == (
+            "Not enough SEAT: 3 in stock, 100 needed. "
+            "Not enough WHEEL: 20 in stock, 500 needed. "
+            "LEG has no stock yet. Add stock first."
+        )
 
     @pytest.mark.parametrize("missing_product", [False, True], ids=["known-product", "orphan"])
     def test_reports_missing_inventory(self, db_session, company, missing_product):
         product = make_product(db_session, company.id, "FINISHED", is_producable=True)
         component_id = 9999
-        component_sku = "Unknown"
+        component_name = "Unknown"
         if not missing_product:
             component = make_product(db_session, company.id, "RAW")
             component_id = component.id
-            component_sku = component.sku
+            component_name = component.name
         add_component(db_session, company.id, product.id, component_id)
 
         assert validate_bom_availability(
             db_session, company.id, product.id, Decimal("1")
-        ) == (False, f"No inventory record for component: {component_sku}")
+        ) == (False, f"{component_name} has no stock yet. Add stock first.")
 
     def test_does_not_use_another_companys_inventory(self, db_session, company):
         other = CompanyProfile(name="Other Co", address="Other address")
@@ -345,7 +367,7 @@ class TestValidateBomAvailability:
 
         assert validate_bom_availability(
             db_session, company.id, product.id, Decimal("1")
-        ) == (False, "No inventory record for component: RAW")
+        ) == (False, "RAW has no stock yet. Add stock first.")
 
     def test_zero_production_needs_no_stock(self, db_session, company):
         product = make_product(db_session, company.id, "FINISHED", is_producable=True)

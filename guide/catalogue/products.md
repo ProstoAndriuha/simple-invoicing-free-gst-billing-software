@@ -21,7 +21,7 @@ Everyone can view the catalogue. Only admins and managers can add, change or del
    | **SKU** | Your own item code. Optional: leave it blank and one is made from the name, for example **Widget Pro 500ml** becomes WIDGET-PRO-500ML. Unique within the company, and saved in capitals. |
    | **Selling price** | Required. Zero or more. |
    | **Purchase price** | Optional. Analytics uses it to work out cost and profit. |
-   | **GST rate** | Required. Choose from the list, or **Other rate…** for anything else from 0 to 100. Choose **0% (no GST)** only for items that are exempt or nil-rated. |
+   | **GST rate** | Required. Choose from the list, or **Other rate…** for another supported rate. For a company with a GSTIN, the allowed rates are 0, 0.1, 0.25, 1, 1.5, 3, 5, 6, 7.5, 12, 18, 28 and 40%. Companies without a GSTIN can use other rates from 0 to 100. Choose **0% (no GST)** only for items that are exempt or nil-rated. |
    | **HSN / SAC** | Optional, but if you fill it in it must have 4, 6 or 8 digits. |
    | **Unit** | Pieces, Kg, g, m, l, Ounce, or **Custom...** for your own, such as Dozen. |
    | **Reorder level** | Stock at or below this is flagged as low. Leave at 0 to never flag. |
@@ -116,3 +116,9 @@ For an existing product, a blank cell in a supplied Selling Price, Purchase Pric
 The import works row by row. Bad rows are skipped and the good ones are saved, and the result screen shows the numbers created, updated and skipped, with the reason for each problem. Row 2 is the first data row. You can safely import the same file again after fixing it.
 
 Importing cannot turn on serial tracking, fractional quantities or the service setting. Change those on the product itself.
+
+## Older rates and purchases
+
+An older product with a rate outside the supported slabs can still be renamed or edited if its rate stays the same. Correct the rate before using it on a new sales invoice or delivery challan. CSV imports report an invalid rate for that row and continue with the other rows.
+
+An unchanged line on an older sale or challan can be kept when editing other details. Duplicating it or converting a quotation/challan creates a new sale, which must use a supported effective rate. Purchase invoices save successfully and keep the supplier’s rate. A credit note against an older unsupported rate can still be saved, with a warning to correct the source invoice first. Existing records, PDFs and reports remain readable; GSTR-1 JSON export still refuses unsupported rates until corrected.

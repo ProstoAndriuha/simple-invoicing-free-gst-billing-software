@@ -42,10 +42,16 @@ export function totalTds(allocations: Array<{ tds_amount?: number | string | nul
 /**
  * Checks each allocation that carries TDS: a section is required, and cash + TDS
  * may not exceed the invoice's remaining amount. Returns an error or null.
+ *
+ * When editing, `previous` is the payment's saved allocations: an invoice may
+ * keep (or lower) what this payment already settled on it, even when a credit
+ * note has since left the bill over-covered (#1367). Only an increase has to
+ * fit in what remains.
  */
 export function validateTdsAllocations(
   allocations: PaymentInvoiceAllocation[] | undefined,
   outstanding: Array<Pick<OutstandingInvoice, 'id' | 'remaining_amount' | 'invoice_number'>>,
+  previous?: Array<Pick<PaymentInvoiceAllocation, 'invoice_id' | 'allocated_amount' | 'tds_amount'>>,
 ): string | null {
   for (const allocation of allocations ?? []) {
     const label = allocation.invoice_number ?? `invoice ${allocation.invoice_id}`;
@@ -53,7 +59,11 @@ export function validateTdsAllocations(
     if (!Number.isFinite(tds) || tds < 0) return `TDS for ${label} cannot be negative`;
     if (tds > 0 && !allocation.tds_section_id) return `Choose the TDS section for ${label}`;
     const invoice = outstanding.find((item) => item.id === allocation.invoice_id);
-    if (invoice && overSettlement(invoice.remaining_amount, allocation.allocated_amount, tds) > 0) {
+    const saved = previous?.find((item) => item.invoice_id === allocation.invoice_id);
+    const limit = invoice
+      ? Math.max(invoice.remaining_amount, saved ? settledAmount(saved.allocated_amount, saved.tds_amount) : 0)
+      : 0;
+    if (invoice && overSettlement(limit, allocation.allocated_amount, tds) > 0) {
       return `Cash and TDS for ${label} exceed the amount remaining on it`;
     }
   }

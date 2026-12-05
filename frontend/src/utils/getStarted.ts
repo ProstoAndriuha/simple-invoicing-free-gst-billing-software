@@ -1,4 +1,5 @@
 import type { DashboardMetrics } from '../types/api';
+import { getPageCompanyId } from '../lib/pageCompany';
 
 export type GetStartedStepId = 'address' | 'customer' | 'product' | 'invoice' | 'bank';
 
@@ -38,6 +39,19 @@ export function hasComposerDocumentParam(params: Pick<URLSearchParams, 'has'>): 
 }
 
 /**
+ * URL params that copy a saved bill (#1242). A copied or repeated sales bill is
+ * still a new bill, so it keeps the "Bill type" row like a plain new invoice.
+ */
+export const COPY_DOCUMENT_PARAMS = ['duplicate', 'repeat'] as const;
+
+/** Whether the URL picks the bill's type, which shows the dropdown instead of the row. */
+export function urlPicksBillType(params: Pick<URLSearchParams, 'has'>): boolean {
+  return COMPOSER_DOCUMENT_PARAMS.some(
+    (key) => params.has(key) && !(COPY_DOCUMENT_PARAMS as readonly string[]).includes(key),
+  );
+}
+
+/**
  * Whether the composer shows the "Bill type: Sales invoice / Change" row in
  * place of the Voucher type dropdown. First shown on a first run (#1134), now
  * for every plain new sales invoice (#1214): a URL that picks a document, a
@@ -59,16 +73,31 @@ export function showBillTypeRow({
 
 export type VoucherTypeOption = { value: string; label: string };
 
+/** Remember this entry context after the composer consumes the URL params. */
+export function opensQuotationComposer(params: Pick<URLSearchParams, 'get' | 'has'>): boolean {
+  return params.get('new') === 'quotation' || params.get('new') === 'proforma' || params.has('edit_quotation');
+}
+
+export function voucherTypeLabel({ openedAsQuote = false }: {
+  openedAsQuote?: boolean;
+  afterChange?: boolean;
+}): string {
+  return openedAsQuote ? 'Document type' : 'Bill type';
+}
+
 /**
- * Options of the composer's type dropdown. After "Change" on a first run (#1145)
+ * A composer opened as a quotation keeps only the two offer types, including
+ * when editing. After "Change" on a first run (#1145)
  * only bills and offers are listed, with "Sales invoice" to match the row it
  * replaces. Otherwise today's list: Quotation and proforma only when making a
  * new document (`allowOffers`).
  */
 export function voucherTypeOptions({
+  openedAsQuote = false,
   firstRunChange,
   allowOffers = true,
 }: {
+  openedAsQuote?: boolean;
   firstRunChange: boolean;
   allowOffers?: boolean;
 }): VoucherTypeOption[] {
@@ -76,6 +105,7 @@ export function voucherTypeOptions({
     { value: 'quotation', label: 'Quotation' },
     { value: 'proforma', label: 'Proforma invoice' },
   ];
+  if (openedAsQuote) return offers;
   if (firstRunChange) {
     return [{ value: 'sales', label: 'Sales invoice' }, { value: 'purchase', label: 'Purchase' }, ...offers];
   }
@@ -144,10 +174,7 @@ export function writeGetStartedDismissed(companyId: string | null): void {
   }
 }
 
+/** This tab's company (see lib/pageCompany), not whatever another tab last stored. */
 export function activeCompanyId(): string | null {
-  try {
-    return localStorage.getItem('active_company_id');
-  } catch {
-    return null;
-  }
+  return getPageCompanyId();
 }

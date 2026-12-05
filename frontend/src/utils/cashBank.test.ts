@@ -173,3 +173,23 @@ describe('accountForPaymentMode (#1170)', () => {
     expect(accountForPaymentMode([cash, hdfc], '')).toBeNull();
   });
 });
+
+test.each(['', '   '])('clearing an edited cash/bank description %j sends an explicit empty note', (description) => {
+  const payload = buildCashBankEditPayload(
+    {
+      id: 8,
+      date: '2026-10-29',
+      voucher_type: 'receipt',
+      amount: 500,
+      notes: 'Previous description',
+      ledger_id: 56,
+      reference: null,
+      mode: 'cash',
+    },
+    account,
+    { ...form, description },
+  );
+
+  expect(payload).toHaveProperty('notes', '');
+  expect(JSON.parse(JSON.stringify(payload))).toHaveProperty('notes', '');
+});

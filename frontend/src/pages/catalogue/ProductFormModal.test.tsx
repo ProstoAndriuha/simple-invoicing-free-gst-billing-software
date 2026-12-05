@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, test } from 'vitest';
 import ProductFormModal from './ProductFormModal';
-import { HSN_ERROR, errorAfterHsnEdit } from './productFormRules';
+import { HSN_ERROR, asksCurrentStock, currentStockProblem, errorAfterHsnEdit } from './productFormRules';
 import type { CatalogueRow } from './types';
 
 function row(overrides: Partial<CatalogueRow> = {}): CatalogueRow {
@@ -278,5 +278,61 @@ describe('ProductFormModal field errors (issue 1153)', () => {
 
   test('shows no field message before a save was tapped', () => {
     expect(render({}).html).not.toContain('field-error');
+  });
+});
+
+describe('Turn on stock counting (issue 1310)', () => {
+  beforeEach(() => localStorage.clear());
+
+  test('a product that does not count stock opens with the checkbox in the open part, unticked', () => {
+    const { html, checkboxes } = render({ row: row({ maintain_inventory: false, current_stock: 0 }) });
+
+    expect(html).toContain('Keep count of stock for this product');
+    expect(html).toContain('Behaviour');
+    // No "More options" box needed for it: only the stock checkbox is out of the default.
+    expect(checkboxes[0]).toBe(false);
+    // The quantity is asked only once the box is ticked.
+    expect(html).not.toContain('product-current-stock');
+  });
+
+  test('a counted product keeps the checkbox behind More options and shows no stock question', () => {
+    const { html } = render({ row: row({ maintain_inventory: true }) });
+
+    expect(html).not.toContain('Keep count of stock for this product');
+    expect(html).not.toContain('product-current-stock');
+  });
+
+  test('the quantity question shows only when counting goes from off to on for an existing product', () => {
+    expect(asksCurrentStock(false, true, false)).toBe(true);
+    expect(asksCurrentStock(false, false, false)).toBe(false);
+    expect(asksCurrentStock(true, true, false)).toBe(false);
+    expect(asksCurrentStock(false, true, true)).toBe(false);
+  });
+
+  test('a negative number is refused, empty and 0 are fine', () => {
+    expect(currentStockProblem('-1')).toBe('Enter 0 or more.');
+    expect(currentStockProblem('')).toBe('');
+    expect(currentStockProblem('0')).toBe('');
+    expect(currentStockProblem('25')).toBe('');
+  });
+
+  test('decimals: whole numbers unless fractions are allowed, 3 places, and the stored maximum', () => {
+    const whole = { allowDecimal: false, name: 'Rice', unit: 'Kg' };
+    const frac = { allowDecimal: true, name: 'Rice', unit: 'Kg' };
+    expect(currentStockProblem('2.5', whole)).toBe('Rice is counted in whole Kg. Enter a whole number, or tick Allow fractional quantities under More options.');
+    expect(currentStockProblem('2.0', whole)).toBe('');
+    expect(currentStockProblem('2.5', frac)).toBe('');
+    expect(currentStockProblem('1.234', frac)).toBe('');
+    expect(currentStockProblem('1.2340', frac)).toBe('');
+    expect(currentStockProblem('1.2345', frac)).toBe('Use up to 3 digits after the point, like 2.125.');
+    expect(currentStockProblem('999999999.999', frac)).toBe('');
+    expect(currentStockProblem('1000000000', frac)).toBe('Too many. Enter 999,999,999 or less.');
+    expect(currentStockProblem('-0.5', frac)).toBe('Enter 0 or more.');
+  });
+
+  test('a new product has no such question (its Opening stock section is unchanged)', () => {
+    const { html } = render({ countsStock: false });
+    expect(html).not.toContain('product-current-stock');
+    expect(html).toContain('Opening stock');
   });
 });

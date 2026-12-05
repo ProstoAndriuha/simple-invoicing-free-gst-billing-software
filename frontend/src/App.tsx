@@ -60,6 +60,7 @@ import Layout from './components/Layout';
 import ScrollToTop from './components/ScrollToTop';
 import SetupLayout from './components/SetupLayout';
 import WhatsAppSupportBubble from './components/WhatsAppSupportBubble';
+import CompanySwitchDialog from './components/CompanySwitchDialog';
 
 // Lazily loaded: these are the only routes that pull in recharts (~100kb gz),
 // and every other route here is imported eagerly — they shouldn't pay for it.
@@ -420,6 +421,7 @@ export default function App() {
             <ScrollToTop />
             <AppRoutes />
             <WhatsAppSupportBubble />
+            <CompanySwitchDialog />
           </ShortcutsProvider>
         </FYProvider>
       </AuthProvider>

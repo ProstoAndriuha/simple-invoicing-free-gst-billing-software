@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Copy, Download, FileJson, IndianRupee, Mail, Printer, Share2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useEscapeClose } from '../hooks/useEscapeClose';
-import api, { getApiErrorMessage } from '../api/client';
+import api from '../api/client';
 import type { CompanyAccount, EwayBillSettings, Invoice } from '../types/api';
 import { formatInvoiceDateLabel } from '../utils/invoiceDueDate.ts';
 import { copyTextToClipboard } from '../utils/clipboard';
@@ -21,11 +21,16 @@ import { canRecordPayment } from '../utils/invoicePayment';
 import { lacksInvoiceBankDetails } from '../utils/invoiceBankNotice';
 import BankDetailsNotice from './BankDetailsNotice';
 import { useAuth } from '../context/AuthContext';
+import { usePdfDownload } from '../hooks/usePdfDownload';
+import PdfLoadFailed from './PdfLoadFailed';
+import { PDF_BUSY_LABEL, PDF_BUSY_TITLE, PDF_REQUEST_TIMEOUT_MS, pdfDownloadErrorMessage, pdfFileNameFor } from '../utils/pdfDownload';
 
 type InvoicePreviewProps = {
   invoice: Invoice;
   onClose: () => void;
   onError?: (message: string) => void;
+  /** Called with "<file>.pdf downloaded. Check your Downloads." after Download saves the PDF. */
+  onSuccess?: (message: string) => void;
   /**
    * Offers "Record payment" on unpaid sales invoices. Saving closes the preview
    * and calls this so the page behind can reload; without it the action is
@@ -34,12 +39,15 @@ type InvoicePreviewProps = {
   onPaymentRecorded?: (message: string) => void;
 };
 
-export default function InvoicePreview({ invoice, onClose, onError, onPaymentRecorded }: InvoicePreviewProps) {
+export default function InvoicePreview({ invoice, onClose, onError, onSuccess, onPaymentRecorded }: InvoicePreviewProps) {
   const [showEmailModal, setShowEmailModal] = useState(false);
   const [showEwayBillModal, setShowEwayBillModal] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  // Bumped by "Try again" to load the preview PDF once more.
+  const [reloadKey, setReloadKey] = useState(0);
+  const [retrying, setRetrying] = useState(false);
   const [copies, setCopies] = useState(1);
   const [paper, setPaper, requestPaper] = usePaperChoice();
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
@@ -49,6 +57,11 @@ export default function InvoicePreview({ invoice, onClose, onError, onPaymentRec
   const [ewaySettings, setEwaySettings] = useState<EwayBillSettings | null>(null);
   const [copyFeedback, setCopyFeedback] = useState<'idle' | 'copied' | 'error'>('idle');
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const viewerRef = useRef<HTMLDivElement | null>(null);
+  const retryingRef = useRef(false);
+  // Set when "Try again" is pressed: if the PDF then loads, focus moves to Download (the
+  // button it was on is gone), so a keyboard user does not drop to the page.
+  const focusDownloadRef = useRef(false);
   const copyFeedbackTimer = useRef<number | null>(null);
   const copyAttempt = useRef(0);
   const invoiceLabel = invoice.invoice_number || `#${invoice.id}`;
@@ -104,13 +117,15 @@ export default function InvoicePreview({ invoice, onClose, onError, onPaymentRec
 
     const loadPdf = async () => {
       setLoadingPdf(true);
-      setPdfError('');
+      // A retry keeps the message and its button on screen, so focus stays on the button.
+      if (!retryingRef.current) setPdfError('');
       setPdfUrl(null);
       setPreviewFailed(false);
 
       try {
         const response = await api.get(`/invoices/${invoice.id}/pdf?copies=${copies}${requestPaper ? `&paper=${requestPaper}` : ''}`, {
           responseType: 'blob',
+          timeout: PDF_REQUEST_TIMEOUT_MS,
         });
         const nextUrl = window.URL.createObjectURL(response.data as Blob);
         objectUrlToRevoke = nextUrl;
@@ -119,14 +134,18 @@ export default function InvoicePreview({ invoice, onClose, onError, onPaymentRec
           window.URL.revokeObjectURL(nextUrl);
           return;
         }
+        setPdfError('');
         setPdfUrl(nextUrl);
       } catch (err) {
         if (!isMounted) return;
-        const message = getApiErrorMessage(err, 'Unable to load invoice PDF preview');
+        const message = await pdfDownloadErrorMessage(err);
+        if (!isMounted) return;
         setPdfError(message);
         onError?.(message);
       } finally {
         if (isMounted) {
+          retryingRef.current = false;
+          setRetrying(false);
           setLoadingPdf(false);
         }
       }
@@ -142,23 +161,35 @@ export default function InvoicePreview({ invoice, onClose, onError, onPaymentRec
         window.URL.revokeObjectURL(objectUrlToRevoke);
       }
     };
-  }, [invoice.id, copies, requestPaper]);
+  }, [invoice.id, copies, requestPaper, reloadKey]);
 
-  const handleDownloadPdf = async () => {
-    try {
+  useEffect(() => {
+    if (!focusDownloadRef.current || !pdfUrl || loadingPdf) return;
+    focusDownloadRef.current = false;
+    viewerRef.current?.closest('.modal-panel')?.querySelector<HTMLButtonElement>('button[title="Download invoice PDF"]')?.focus();
+  }, [pdfUrl, loadingPdf]);
+
+  const handleRetry = () => {
+    retryingRef.current = true;
+    focusDownloadRef.current = true;
+    setRetrying(true);
+    setReloadKey((key) => key + 1);
+  };
+
+  const { busy: downloading, download: handleDownloadPdf } = usePdfDownload({
+    fileName: pdfFileNameFor('invoice', invoice.invoice_number || invoice.id),
+    // pdfUrl is cleared whenever the copies or paper size change, so a set one is current.
+    readyUrl: pdfUrl && !loadingPdf ? pdfUrl : null,
+    fetchBlob: async () => {
       const response = await api.get(`/invoices/${invoice.id}/pdf?copies=${copies}${requestPaper ? `&paper=${requestPaper}` : ''}`, {
         responseType: 'blob',
+        timeout: PDF_REQUEST_TIMEOUT_MS,
       });
-      const url = window.URL.createObjectURL(response.data as Blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `invoice_${invoice.invoice_number || invoice.id}.pdf`;
-      link.click();
-      window.URL.revokeObjectURL(url);
-    } catch (err) {
-      onError?.(getApiErrorMessage(err, 'Unable to download PDF'));
-    }
-  };
+      return response.data as Blob;
+    },
+    onSuccess,
+    onError,
+  });
 
   const handlePrintPdf = () => {
     printPdf(iframeRef.current, pdfUrl);
@@ -188,8 +219,11 @@ export default function InvoicePreview({ invoice, onClose, onError, onPaymentRec
   const downloadAction = {
     label: 'Download',
     icon: <Download size={16} aria-hidden="true" />,
-    onClick: handleDownloadPdf,
+    onClick: () => void handleDownloadPdf(),
     title: 'Download invoice PDF',
+    busy: downloading,
+    busyLabel: PDF_BUSY_LABEL,
+    busyTitle: PDF_BUSY_TITLE,
   };
 
   return (
@@ -303,9 +337,15 @@ export default function InvoicePreview({ invoice, onClose, onError, onPaymentRec
 
         {missingBank ? <BankDetailsNotice /> : null}
 
-        <div className="invoice-pdf-viewer" aria-live="polite">
-          {loadingPdf ? <p className="muted-text">Loading PDF preview...</p> : null}
-          {!loadingPdf && pdfError ? <p className="error-text">{pdfError}</p> : null}
+        <div
+          ref={viewerRef}
+          className={`invoice-pdf-viewer${pdfError && (!loadingPdf || retrying) ? ' invoice-pdf-viewer--message' : ''}`}
+          aria-live="polite"
+        >
+          {loadingPdf && !retrying ? <p className="muted-text">Loading PDF preview...</p> : null}
+          {pdfError && (!loadingPdf || retrying) ? (
+            <PdfLoadFailed message={pdfError} retrying={retrying} onRetry={handleRetry} />
+          ) : null}
           {!loadingPdf && previewFailed && pdfUrl ? (
             <div style={{ display: 'grid', gap: '10px', justifyItems: 'center', textAlign: 'center', padding: '16px' }}>
               <p className="muted-text">PDF preview is unavailable in this browser.</p>
@@ -381,7 +421,7 @@ export default function InvoicePreview({ invoice, onClose, onError, onPaymentRec
           resourceId={invoice.id}
           label={`${documentNoun} ${invoiceLabel}`}
           messageLead={`${documentNoun} ${invoiceLabel}${invoice.company_name ? ` from ${invoice.company_name}` : ''} — ${formatCurrency(invoice.total_amount, invoice.company_currency_code || 'INR')}`}
-          phone={invoice.ledger_phone}
+          phone={invoice.ledger?.phone_number}
           onClose={() => setShowShareModal(false)}
         />
       )}

@@ -20,6 +20,11 @@ class BOMComponentOut(BaseModel):
     component_price: float
     component_unit: str
     component_allow_decimal: bool
+    # Added for the Produce page (#1342): stock on hand now (0 with no stock
+    # record), and whether the part keeps stock at all (production skips parts
+    # that don't, so they can never be "short").
+    component_maintain_inventory: bool = True
+    component_stock: float = 0.0
 
 
 class BOMCreate(BaseModel):

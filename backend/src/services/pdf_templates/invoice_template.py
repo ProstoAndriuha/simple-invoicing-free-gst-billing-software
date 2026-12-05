@@ -7,8 +7,10 @@ from src.models.product import Product
 
 from src.core.validation import GST_STATE_NAMES
 from src.services.gst_tax_service import invoice_is_interstate
+from src.services.line_serials import serials_by_line
 
 from .builders import (
+    terms_lines,
     _address_html,
     _build_invoice_discount_html,
     _build_item_discount_html,
@@ -28,6 +30,9 @@ from .builders import (
     _pdf_unit_price,
     invoice_cancellation_html,
 )
+from .invoice_classic import build_classic_invoice_html
+from .invoice_design import InvoiceDesign
+from .invoice_modern import build_modern_invoice_html
 from .purchase_template import (
     _build_item_serials_html,
     _build_purchase_invoice_html,
@@ -45,13 +50,45 @@ def _copy_label(n: int) -> str:
     return f"{n}{suffix} Copy"
 
 
-def _build_invoice_html(invoice: Invoice, products: list[Product], invoice_bank_accounts: list[CompanyAccount] | None = None, copy_label: str = "Original", show_sku: bool = True, serials: dict[int, list[str]] | None = None, pay_qr_html: str = "", settlement: dict[str, float] | None = None, paper: str = "a4") -> str:
-    """Generate HTML for a sales invoice, laid out for A4 or A5 ``paper``."""
+def _uses_design(design: InvoiceDesign | None, paper: str) -> bool:
+    """Whether a sales invoice prints in Modern or Classic: A4 only."""
+    return design is not None and paper == "a4" and design.name in ("modern", "classic")
+
+
+def _invoice_is_interstate(invoice: Invoice) -> bool:
+    # A buyer with no GSTIN gives nothing to compare, so the place of supply decides.
+    if getattr(invoice, "place_of_supply", None):
+        return invoice_is_interstate(invoice)
+    return _is_interstate_supply(invoice.company_gst, invoice.ledger_gst)
+
+
+def _build_invoice_html(invoice: Invoice, products: list[Product], invoice_bank_accounts: list[CompanyAccount] | None = None, copy_label: str = "Original", show_sku: bool = True, serials: dict[int, list[str]] | None = None, pay_qr_html: str = "", settlement: dict[str, float] | None = None, paper: str = "a4", design: InvoiceDesign | None = None, copy_number: int = 1) -> str:
+    """Generate HTML for a sales invoice, laid out for A4 or A5 ``paper``.
+
+    ``design`` (#1307) picks Modern or Classic for an A4 sales invoice. Purchase
+    bills, A5 and today's ``standard`` design print today's layout. ``copy_number``
+    gives Modern and Classic their Rule 48 copy label; today's layout prints
+    ``copy_label``.
+    """
     if invoice_bank_accounts is None:
         invoice_bank_accounts = []
     
     if invoice.voucher_type == "purchase":
         return _build_purchase_invoice_html(invoice, products, serials, settlement=settlement, paper=paper)
+
+    if _uses_design(design, paper):
+        build = build_modern_invoice_html if design.name == "modern" else build_classic_invoice_html
+        return build(
+            invoice,
+            products,
+            invoice_bank_accounts,
+            design=design,
+            copy_number=copy_number,
+            show_sku=show_sku,
+            serials=serials,
+            pay_qr_html=pay_qr_html,
+            interstate_supply=_invoice_is_interstate(invoice),
+        )
 
     compact = paper == "a5"
     cancelled = getattr(invoice, "status", None) == "cancelled"
@@ -64,11 +101,7 @@ def _build_invoice_html(invoice: Invoice, products: list[Product], invoice_bank_
     inv_date = invoice.invoice_date.strftime("%d %b %Y") if invoice.invoice_date else (invoice.created_at.strftime("%d %b %Y") if invoice.created_at else "N/A")
     due_date_line = f"<p>Due date: {invoice.due_date:%d %b %Y}</p>" if invoice.due_date else ""
     place_of_supply = getattr(invoice, "place_of_supply", None)
-    # A buyer with no GSTIN gives nothing to compare, so the place of supply decides.
-    interstate_supply = (
-        invoice_is_interstate(invoice) if place_of_supply
-        else _is_interstate_supply(invoice.company_gst, invoice.ledger_gst)
-    )
+    interstate_supply = _invoice_is_interstate(invoice)
     place_of_supply_line = (
         f"<p>Place of supply: {_e(GST_STATE_NAMES.get(place_of_supply, place_of_supply))} ({_e(place_of_supply)})</p>"
         if place_of_supply
@@ -89,7 +122,7 @@ def _build_invoice_html(invoice: Invoice, products: list[Product], invoice_bank_
     table_colgroup = _build_pdf_table_colgroup(interstate_supply, show_sku=show_sku, compact=compact)
 
     product_map = {p.id: p for p in products}
-    serials_map = serials or {}
+    line_serials = serials_by_line(list(invoice.items or []), serials)
     tax_inclusive = bool(invoice.tax_inclusive)
 
     # Build line item rows
@@ -109,7 +142,7 @@ def _build_invoice_html(invoice: Invoice, products: list[Product], invoice_bank_
 
         item_discount_html = _build_item_discount_html(item, currency, tax_inclusive=tax_inclusive)
 
-        item_serials_html = _build_item_serials_html(serials_map.get(item.product_id))
+        item_serials_html = _build_item_serials_html(line_serials[idx - 1])
 
         if show_sku:
             item_rows += f"""
@@ -235,18 +268,48 @@ def _build_invoice_html(invoice: Invoice, products: list[Product], invoice_bank_
     # Terms & Conditions section (Sales & Tax Invoices only)
     # Note: terms_text already has serial numbers ("1. No Return"), so we use
     # plain div rendering instead of <ol> to avoid dual numbering.
+    signature_html = f"""<div class="invoice-sheet__signature">
+      <p>For {_e(invoice.company_name) or 'Billing company'}</p>
+      <div class="invoice-sheet__signature-space"></div>
+      <p class="invoice-sheet__signature-line">Authorised signatory</p>
+    </div>"""
+
+    # The totals and the signature close the page together, and when the signature sits
+    # beside the terms the terms are in that block too, which cannot split. So the signature
+    # sits beside the terms only while they are short: up to 20 lines or 2,000 characters on
+    # A4, up to 8 lines or 400 characters on A5, which is narrower and wraps every line. Past
+    # that the signature gets its own short row under the totals and the terms follow it in a
+    # block that may continue on the next page. The separate row costs item lines, so short
+    # terms keep the two columns.
     terms_html = ""
+    terms_line_count = len([line for line in (invoice.company_terms_text or "").split("\n") if line.strip()])
+    max_lines, max_chars = (8, 400) if compact else (20, 2000)
+    signature_in_terms = terms_line_count <= max_lines and len(invoice.company_terms_text or "") <= max_chars
     if invoice.company_terms_text:
-        terms_lines = invoice.company_terms_text.split("\n")
-        terms_items = "\n".join(f"<div class=\"invoice-sheet__terms-item\">{_e(line)}</div>" for line in terms_lines if line.strip())
+        shown_terms = terms_lines(invoice.company_terms_text)
+        terms_items = "\n".join(f"<div class=\"invoice-sheet__terms-item\">{_e(line)}</div>" for line in shown_terms)
         if terms_items:
             terms_html = f"""
   <section class="invoice-sheet__terms">
-    <p class="eyebrow">Terms &amp; Conditions</p>
-    <div class="invoice-sheet__terms-list">
+    <div class="invoice-sheet__terms-body">
+      <p class="eyebrow">Terms &amp; Conditions</p>
+      <div class="invoice-sheet__terms-list">
 {terms_items}
+      </div>
     </div>
+    {signature_html if signature_in_terms else ""}
   </section>"""
+    if terms_html and signature_in_terms:
+        # The signature sits beside the terms, so the terms block closes the page
+        # together with the totals.
+        closing_html = terms_html
+        trailing_terms_html = ""
+    else:
+        # No terms to sit beside, or terms too long to sit beside it: the signature gets its own
+        # short row under the totals, and only the terms follow it.
+        closing_html = f"""
+  <section class="invoice-sheet__sign-row">{signature_html}</section>"""
+        trailing_terms_html = terms_html
 
     html = f"""<!DOCTYPE html>
 <html>
@@ -394,6 +457,12 @@ def _build_invoice_html(invoice: Invoice, products: list[Product], invoice_bank_
      them: that band left the footer's left half blank and was what pushed a
      7-line invoice onto a second page. The footer also moves as one piece, so a
      page break can never strand the "Payment details" heading from its content. */
+  /* The totals and the signature are one piece: if the signature does not fit under
+     the totals on a page, both move to the next page. Only the terms may flow on. */
+  .invoice-sheet__closing {{
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }}
   .invoice-sheet__footer {{
     display: flex;
     justify-content: space-between;
@@ -510,6 +579,39 @@ def _build_invoice_html(invoice: Invoice, products: list[Product], invoice_bank_
     font-size: 8px;
     color: #9ca3af;
   }}
+  .invoice-reverse-charge {{
+    font-size: 9px;
+    color: #4b5563;
+  }}
+  .invoice-sheet__terms-body {{
+    flex: 1 1 auto;
+    min-width: 0;
+  }}
+  .invoice-sheet__sign-row {{
+    display: flex;
+    justify-content: flex-end;
+    margin-top: {'6px' if compact else '8px'};
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }}
+  .invoice-sheet__signature {{
+    flex: 0 0 {'150px' if compact else '200px'};
+    text-align: right;
+    font-size: 9px;
+    color: #374151;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }}
+  .invoice-sheet__signature p {{
+    margin: 0;
+  }}
+  .invoice-sheet__signature-space {{
+    height: {'9mm' if compact else '12mm'};
+  }}
+  .invoice-sheet__signature-line {{
+    border-top: 1px solid #9ca3af;
+    padding-top: 3px;
+  }}
   .invoice-title {{
     text-align: center;
     font-size: 18px;
@@ -551,9 +653,18 @@ def _build_invoice_html(invoice: Invoice, products: list[Product], invoice_bank_
     line-height: 1.4;
   }}
   .invoice-sheet__terms {{
+    display: {'flex' if signature_in_terms else 'block'};
+    align-items: flex-start;
+    gap: {'10px' if compact else '24px'};
     border-top: 1px solid #e5e7eb;
     margin-top: 16px;
     padding-top: 10px;
+    {'' if compact else 'break-inside: avoid; page-break-inside: avoid;'}
+  }}
+  .invoice-sheet__terms .eyebrow {{
+    break-after: avoid;
+  }}
+  .invoice-sheet__terms-item {{
     break-inside: avoid;
     page-break-inside: avoid;
   }}
@@ -620,6 +731,7 @@ def _build_invoice_html(invoice: Invoice, products: list[Product], invoice_bank_
     </table>
   </section>
 
+  <div class="invoice-sheet__closing">
   <section class="invoice-sheet__footer">
     {payment_section_html}
     <div class="invoice-sheet__totals">
@@ -633,28 +745,40 @@ def _build_invoice_html(invoice: Invoice, products: list[Product], invoice_bank_
       <p class="eyebrow" style="margin-top: 10px;">{'Cancelled invoice total' if cancelled else 'Total due'}</p>
       <p class="invoice-sheet__total-value">{_fmt_currency(float(invoice.total_amount), currency)}</p>
       <p class="invoice-amount-words">{_amount_in_words_indian(float(invoice.total_amount), currency)}</p>
-      <p class="muted-text">Authorized by {_e(invoice.company_name) or 'Billing company'}</p>
+      <p class="invoice-reverse-charge">Tax payable on reverse charge: No</p>
     </div>
   </section>
-
-  {terms_html}
+{closing_html}
+  </div>
+{trailing_terms_html}
 </div>
 </body>
 </html>"""
     return html
 
 
-def _build_multi_copy_invoice_html(invoice: Invoice, products: list[Product], invoice_bank_accounts: list[CompanyAccount], copies: int, show_sku: bool = True, serials: dict[int, list[str]] | None = None, pay_qr_html: str = "", settlement: dict[str, float] | None = None, paper: str = "a4") -> str:
-    """Generate HTML for multiple copies of an invoice in a single document."""
+def _build_multi_copy_invoice_html(invoice: Invoice, products: list[Product], invoice_bank_accounts: list[CompanyAccount], copies: int, show_sku: bool = True, serials: dict[int, list[str]] | None = None, pay_qr_html: str = "", settlement: dict[str, float] | None = None, paper: str = "a4", design: InvoiceDesign | None = None) -> str | list[str]:
+    """Generate HTML for multiple copies of an invoice in a single document.
+
+    Modern and Classic print ``<invoice no.> · Page n of N`` in the page margin,
+    and a CSS page count covers the whole document. So for them each copy is its
+    own document, one HTML string per copy, and ``render_pdf`` joins the pages:
+    every copy counts its own pages ("Page 1 of 1", not "Page 2 of 3").
+    """
     if invoice.voucher_type == "purchase":
         return _build_purchase_invoice_html(invoice, products, serials, settlement=settlement, paper=paper)
     if copies == 1:
-        return _build_invoice_html(invoice, products, invoice_bank_accounts, copy_label=_copy_label(1), show_sku=show_sku, serials=serials, pay_qr_html=pay_qr_html, paper=paper)
+        return _build_invoice_html(invoice, products, invoice_bank_accounts, copy_label=_copy_label(1), show_sku=show_sku, serials=serials, pay_qr_html=pay_qr_html, paper=paper, design=design, copy_number=1)
+    if _uses_design(design, paper):
+        return [
+            _build_invoice_html(invoice, products, invoice_bank_accounts, copy_label=_copy_label(i), show_sku=show_sku, serials=serials, pay_qr_html=pay_qr_html, paper=paper, design=design, copy_number=i)
+            for i in range(1, copies + 1)
+        ]
 
     pages = []
     first_html: str | None = None
     for i in range(1, copies + 1):
-        full_html = _build_invoice_html(invoice, products, invoice_bank_accounts, copy_label=_copy_label(i), show_sku=show_sku, serials=serials, pay_qr_html=pay_qr_html, paper=paper)
+        full_html = _build_invoice_html(invoice, products, invoice_bank_accounts, copy_label=_copy_label(i), show_sku=show_sku, serials=serials, pay_qr_html=pay_qr_html, paper=paper, design=design, copy_number=i)
         if i == 1:
             first_html = full_html
         body_open_end = full_html.index('<body>') + len('<body>')

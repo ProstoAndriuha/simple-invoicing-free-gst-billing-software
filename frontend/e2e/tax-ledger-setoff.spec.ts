@@ -67,7 +67,7 @@ test.describe('Tax ledger set-off', () => {
     const inter = `Setoff-Inter-${suffix}`;
 
     await clickNavLink(page, '/catalogue');
-    await createProduct(page, { sku, name: productName, price: '1000', gstRate: '10', purchasePrice: '1000' });
+    await createProduct(page, { sku, name: productName, price: '2000', gstRate: '5', purchasePrice: '2000' });
     await adjustInventory(page, sku, '50');
 
     await clickNavLink(page, '/ledgers');

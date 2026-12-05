@@ -1,10 +1,10 @@
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import func, inspect
 from sqlalchemy.orm import Session
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from src.api.deps import (
     API_KEY_COMPANY_ATTR,
@@ -45,7 +45,19 @@ from src.schemas.company import (
     CompanyTermCreate,
     CompanyTermOut,
     CompanyTermUpdate,
+    InvoiceDesignUpdate,
+    InvoiceTextStyles,
 )
+from src.services.invoice_design_sample import render_sample_invoice_pdf
+from src.services.pdf_templates.invoice_design import (
+    InvoiceAccentName,
+    InvoiceDesignName,
+    InvoiceLogoPosition,
+    design_for,
+    resolve_design,
+    resolve_text_styles,
+)
+from src.services.share_documents import build_pay_qr_card_html, invoice_bank_accounts
 
 router = APIRouter()
 
@@ -190,6 +202,7 @@ def _serial_company_terms(company_id: int, db: Session) -> None:
 
 def _company_to_out(company: CompanyProfile) -> CompanyProfileOut:
     """Convert company to output schema with terms eagerly loaded."""
+    design = design_for(company)
     return CompanyProfileOut(
         id=company.id,
         name=company.name,
@@ -212,6 +225,10 @@ def _company_to_out(company: CompanyProfile) -> CompanyProfileOut:
         additional_company_info=company.additional_company_info,
         show_sku_on_pdf=company.show_sku_on_pdf,
         default_pdf_paper=company.default_pdf_paper or "a4",
+        invoice_design=design.name,
+        invoice_accent=design.accent,
+        invoice_logo_position=design.logo_position,
+        invoice_text_styles=InvoiceTextStyles.model_validate(design.text_styles.as_dict()),
         eway_enabled=company.eway_enabled,
         eway_local_threshold=company.eway_local_threshold,
         eway_interstate_threshold=company.eway_interstate_threshold,
@@ -239,6 +256,7 @@ def _company_to_out(company: CompanyProfile) -> CompanyProfileOut:
 def list_companies(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    requested_company_id: int | None = Depends(get_requested_company_id),
 ):
     query = db.query(CompanyProfile)
     allowed_ids = accessible_company_ids(db, current_user)
@@ -249,13 +267,19 @@ def list_companies(
             allowed_ids = allowed_ids & {pinned_id}
         query = query.filter(CompanyProfile.id.in_(allowed_ids))
     companies = query.order_by(CompanyProfile.name.asc(), CompanyProfile.id.asc()).all()
+    # The company this request names is the active one (#1306), so the sidebar matches
+    # "Billing as" and saves even when another device stored a different company. A header
+    # id outside the user's list falls back to the stored selection. Nothing is persisted.
+    active_id = current_user.active_company_id
+    if requested_company_id is not None and any(c.id == requested_company_id for c in companies):
+        active_id = requested_company_id
     return [
         CompanyListItem(
             id=company.id,
             name=company.name,
             gst=company.gst or "",
             currency_code=company.currency_code,
-            is_active=company.id == current_user.active_company_id,
+            is_active=company.id == active_id,
         )
         for company in companies
     ]
@@ -387,10 +411,16 @@ def get_company_profile(
     current_user: User = Depends(get_current_user),
     requested_company_id: int | None = Depends(get_requested_company_id),
 ):
-    # Single tenant has always ignored X-Company-Id here, and a stale header
-    # must not end in the blank-company fallback below. Shared hosting honours
-    # it so an MCP grant bound to one company reads that company's profile.
-    if not settings.is_shared_hosting:
+    # Resolve the company exactly as PUT does, so the profile a form shows is the
+    # one a save writes to. Shared hosting answers 403 for a company the user is
+    # not a member of. Single tenant has always tolerated a stale header, which
+    # must not end in a 404 or the blank-company fallback below: an id that
+    # matches no company is ignored and the stored company is read instead.
+    if (
+        requested_company_id is not None
+        and not settings.is_shared_hosting
+        and db.query(CompanyProfile.id).filter(CompanyProfile.id == requested_company_id).first() is None
+    ):
         requested_company_id = None
     try:
         company = get_active_company(
@@ -432,8 +462,14 @@ def upsert_company_profile(
     # number) keeps the saved address; an explicit "" still clears it.
     if "address" in payload.model_fields_set:
         profile.address = payload.address.strip()
-    profile.gst = payload.gst.strip().upper()
-    if "pan" in payload.model_fields_set or "gst" in payload.model_fields_set:
+    # A field left out of the request keeps what is saved (#1348): the Settings
+    # form does not send the bank or additional-info fields, and an API client
+    # or AI assistant often sends only what it changes. An explicit null or ""
+    # still clears it.
+    sent = payload.model_fields_set
+    if "gst" in sent:
+        profile.gst = payload.gst.strip().upper()
+    if "pan" in sent or "gst" in sent:
         profile.pan = payload.pan
     if "tan" in payload.model_fields_set:
         profile.tan = payload.tan
@@ -442,17 +478,20 @@ def upsert_company_profile(
             payload.enable_purchase_tds if payload.enable_purchase_tds is not None else bool(profile.enable_purchase_tds),
             profile.tan,
         )
-    profile.phone_number = payload.phone_number.strip()
-    profile.currency_code = payload.currency_code.strip().upper() if payload.currency_code else "INR"
-    profile.email = payload.email.strip() if payload.email else None
-    profile.website = payload.website.strip() if payload.website else None
-    profile.bank_name = payload.bank_name.strip() if payload.bank_name else None
-    profile.branch_name = payload.branch_name.strip() if payload.branch_name else None
-    profile.account_name = payload.account_name.strip() if payload.account_name else None
-    profile.account_number = payload.account_number.strip() if payload.account_number else None
-    profile.ifsc_code = payload.ifsc_code.strip().upper() if payload.ifsc_code else None
-    profile.additional_company_info = payload.additional_company_info
-    profile.show_sku_on_pdf = payload.show_sku_on_pdf
+    if "phone_number" in sent:
+        profile.phone_number = payload.phone_number.strip()
+    if "currency_code" in sent:
+        profile.currency_code = payload.currency_code.strip().upper() if payload.currency_code else "INR"
+    for field in ("email", "website", "bank_name", "branch_name", "account_name", "account_number"):
+        if field in sent:
+            value = getattr(payload, field)
+            setattr(profile, field, value.strip() if value else None)
+    if "ifsc_code" in sent:
+        profile.ifsc_code = payload.ifsc_code.strip().upper() if payload.ifsc_code else None
+    if "additional_company_info" in sent:
+        profile.additional_company_info = payload.additional_company_info
+    if "show_sku_on_pdf" in sent:
+        profile.show_sku_on_pdf = payload.show_sku_on_pdf
     if payload.default_pdf_paper is not None:
         profile.default_pdf_paper = payload.default_pdf_paper
     # Only what the client sent: an omitted eway_* field keeps its stored value
@@ -461,8 +500,9 @@ def upsert_company_profile(
     for field in ("eway_enabled", "eway_local_threshold", "eway_interstate_threshold", "eway_always_show_button"):
         if field in payload.model_fields_set:
             setattr(profile, field, getattr(payload, field))
-    profile.show_pay_qr_on_invoice = payload.show_pay_qr_on_invoice
-    profile.show_upi_pay_button = payload.show_upi_pay_button
+    for field in ("show_pay_qr_on_invoice", "show_upi_pay_button"):
+        if field in sent:
+            setattr(profile, field, getattr(payload, field))
     # Like the eway_* fields: a client that does not know the setting keeps it.
     if payload.enable_tcs is not None:
         profile.enable_tcs = payload.enable_tcs
@@ -520,8 +560,15 @@ def _optimize_logo_image(data: str, mime_type: str) -> tuple[str, str]:
         raw_bytes = base64.b64decode(data)
         img = Image.open(io.BytesIO(raw_bytes))
 
-        # Convert RGBA/P to RGB for JPEG output
-        if img.mode in ("RGBA", "P"):
+        # JPEG has no alpha. Convert alpha images by pasting them on white, so transparent
+        # areas print white instead of the black that dropping the alpha channel leaves.
+        has_alpha = img.mode in ("RGBA", "LA", "PA") or (img.mode in ("P", "L", "RGB") and "transparency" in img.info)
+        if has_alpha:
+            rgba = img.convert("RGBA")
+            flattened = Image.new("RGB", rgba.size, (255, 255, 255))
+            flattened.paste(rgba, mask=rgba.getchannel("A"))
+            img = flattened
+        elif img.mode == "P":
             img = img.convert("RGB")
 
         # Resize down if larger than max dimensions
@@ -593,6 +640,73 @@ def remove_logo(
     db.commit()
     db.refresh(profile)
     return _company_to_out(profile)
+
+
+# ---------------------------------------------------------------------------
+# Invoice design (#1307)
+# ---------------------------------------------------------------------------
+
+@router.put("/invoice-design", response_model=CompanyProfileOut)
+def update_invoice_design(
+    payload: InvoiceDesignUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_company_role(UserRole.admin, UserRole.manager)),
+    profile: CompanyProfile = Depends(get_active_company),
+):
+    """Save how this company's A4 sales invoices look. Applies to every invoice's
+    PDF from now on, old ones included (it is read when the PDF is made)."""
+    profile.invoice_design = payload.invoice_design
+    profile.invoice_accent = payload.invoice_accent
+    profile.invoice_logo_position = payload.invoice_logo_position
+    if "invoice_text_styles" in payload.model_fields_set:
+        styles = payload.invoice_text_styles
+        # Only the chosen values are stored; nothing chosen is NULL.
+        profile.invoice_text_styles = resolve_text_styles(styles.model_dump() if styles else None).as_dict() or None
+    db.commit()
+    db.refresh(profile)
+    return _company_to_out(profile)
+
+
+@router.get("/invoice-design/preview")
+def preview_invoice_design(
+    request: Request,
+    invoice_design: InvoiceDesignName | None = Query(None),
+    invoice_accent: InvoiceAccentName | None = Query(None),
+    invoice_logo_position: InvoiceLogoPosition | None = Query(None),
+    invoice_text_styles: str | None = Query(
+        None, max_length=2000, description="Highlight styles and font as JSON (the PUT body's shape)."
+    ),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    profile: CompanyProfile = Depends(get_active_company),
+):
+    """A4 PDF of a made-up bill (SAMPLE-001) in the given design, or the saved one
+    for anything left out. Built in memory: it never creates an invoice."""
+    saved = design_for(profile)
+    text_styles = saved.text_styles
+    if invoice_text_styles is not None:
+        try:
+            chosen = InvoiceTextStyles.model_validate_json(invoice_text_styles)
+        except ValidationError:
+            raise HTTPException(status_code=422, detail="invoice_text_styles is not a valid set of styles")
+        text_styles = resolve_text_styles(chosen.model_dump())
+    design = resolve_design(
+        invoice_design or saved.name,
+        invoice_accent or saved.accent,
+        invoice_logo_position or saved.logo_position,
+        text_styles,
+    )
+    # The pay QR is shown when the company prints one, pointing at the app itself:
+    # a sample has no share page of its own.
+    pay_qr_html = build_pay_qr_card_html(str(request.base_url)) if profile.show_pay_qr_on_invoice else ""
+    pdf = render_sample_invoice_pdf(
+        profile, design, invoice_bank_accounts(db, profile.id), pay_qr_html=pay_qr_html
+    )
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'inline; filename="sample-bill.pdf"'},
+    )
 
 
 # ---------------------------------------------------------------------------

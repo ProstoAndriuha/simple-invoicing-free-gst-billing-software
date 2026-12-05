@@ -72,7 +72,7 @@ export function buildCashBankEditPayload(
         ? (editingEntry.mode ?? undefined)
         : selectedAccount.account_type,
     reference: editingEntry.reference ?? undefined,
-    notes: entryForm.description.trim() || undefined,
+    notes: entryForm.description.trim(),
   };
 }
 

@@ -242,6 +242,41 @@ export type CompanyTermOut = {
 
 export type PdfPaper = 'a4' | 'a5' | 'thermal80' | 'thermal58';
 
+export type InvoiceDesign = 'standard' | 'modern' | 'classic';
+export type InvoiceAccent = 'blue' | 'maroon' | 'green' | 'orange' | 'purple' | 'black';
+export type InvoiceLogoPosition = 'left' | 'centre';
+
+// Highlight styles and the bill's font for Modern and Classic (#1307 PR 2).
+// Every value is optional: null = as the design prints it.
+export type InvoiceTextColour = 'black' | 'grey' | 'design' | 'red' | 'green' | 'blue';
+export type InvoiceTextPart = 'serials' | 'description' | 'item_name';
+export type InvoiceFont = 'sans' | 'serif';
+export type InvoiceDescriptionSize = 'same' | 'smaller';
+
+export type InvoicePartStyle = {
+  bold: boolean | null;
+  italic: boolean | null;
+  colour: InvoiceTextColour | null;
+  /** The description only. */
+  underline?: boolean | null;
+  /** The description only. */
+  size?: InvoiceDescriptionSize | null;
+};
+
+export type InvoiceTextStyles = {
+  serials: InvoicePartStyle;
+  description: InvoicePartStyle;
+  item_name: InvoicePartStyle;
+  font: InvoiceFont | null;
+};
+
+export type InvoiceDesignChoice = {
+  invoice_design: InvoiceDesign;
+  invoice_accent: InvoiceAccent;
+  invoice_logo_position: InvoiceLogoPosition;
+  invoice_text_styles: InvoiceTextStyles;
+};
+
 export type CompanyProfile = {
   id: number;
   name: string;
@@ -270,6 +305,12 @@ export type CompanyProfile = {
   eway_always_show_button: boolean;
   show_pay_qr_on_invoice: boolean;
   show_upi_pay_button: boolean;
+  // Invoice design (#1307). Always present: the server sends the effective value.
+  invoice_design: InvoiceDesign;
+  invoice_accent: InvoiceAccent;
+  invoice_logo_position: InvoiceLogoPosition;
+  /** Optional: an older server doesn't send it. */
+  invoice_text_styles?: Partial<InvoiceTextStyles> | null;
   // TDS (#768, #770)
   enable_purchase_tds?: boolean;
   /** Optional TCS on sales invoices (#769). Off by default. */
@@ -1349,6 +1390,10 @@ export type BOMComponent = {
   component_price: number;
   component_unit: string;
   component_allow_decimal: boolean;
+  /** Stock on hand now; 0 when the part has no stock record. */
+  component_stock: number;
+  /** False for parts that don't keep stock: production skips them. */
+  component_maintain_inventory: boolean;
 };
 
 export type BOMCreate = {

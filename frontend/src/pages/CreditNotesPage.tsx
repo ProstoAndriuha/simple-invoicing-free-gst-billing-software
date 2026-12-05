@@ -499,8 +499,19 @@ export default function CreditNotesPage() {
   // Nothing is filed for an inward note, so its date moves no return.
   const backdatedWarning = direction === 'outward' ? backdatedNoteWarning(creditNoteDate, today) : null;
 
+  /* The customer whose name was typed over (#1393): nobody is picked, so Save is off, until a pick or Escape. */
+  const unpickedLedgerRef = useRef('');
+  function unpickLedger() {
+    unpickedLedgerRef.current = selectedLedgerId;
+    setSelectedLedgerId('');
+  }
+
   function handleLedgerChange(nextLedgerId: string) {
+    const back = nextLedgerId !== '' && nextLedgerId === unpickedLedgerRef.current;
+    unpickedLedgerRef.current = '';
     setSelectedLedgerId(nextLedgerId);
+    /* Escape, or the same name typed back: the invoices and amounts chosen for that customer stay. */
+    if (back) return;
     setSelectedInvoiceIds([]);
     setQuantities({});
     setDiscountAmounts({});
@@ -821,6 +832,7 @@ export default function CreditNotesPage() {
                     ledgers={ledgers}
                     value={selectedLedgerId}
                     onChange={handleLedgerChange}
+                    onUnpick={unpickLedger}
                     required
                   />
                 </label>

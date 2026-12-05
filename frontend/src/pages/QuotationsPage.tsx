@@ -322,6 +322,7 @@ export default function QuotationsPage() {
           }
           onClose={() => setPreviewing(null)}
           onError={setError}
+          onSuccess={setSuccess}
         />
       ) : null}
 

@@ -13,7 +13,7 @@ import { useFirstInvoiceTourStore } from '../store/useFirstInvoiceTourStore';
 import { canStartTour, INVOICE_PATH } from '../features/firstInvoiceTour/tourSteps';
 import { useFY } from '../context/FYContext';
 import { PAPER_LABELS } from '../utils/paper';
-import type { CompanyProfile, CompanyProfileUpdate, InvoiceSeries, InvoiceSeriesUpdate, CompanyTermOut, PdfPaper } from '../types/api';
+import type { CompanyProfile, CompanyProfileUpdate, InvoiceDesignChoice, InvoiceSeries, InvoiceSeriesUpdate, CompanyTermOut, PdfPaper } from '../types/api';
 import { clearSetupDraft, companyFocusField, companyFormCurrency, isCompanyConfigured, isCompanyFormDirty, missingCompanyFields, pickSetupNamePrefill, readSetupDraft, writeSetupDraft, type MissingCompanyFields } from '../utils/companySetup';
 import { createSubmitGuard, isConnectionOrServerError, SAVE_FAILED_MESSAGE } from '../utils/saveFeedback';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -23,6 +23,11 @@ import { purchaseTdsSetting } from '../utils/tds';
 import { companyIdentityErrors, firstIdentityErrorField, type CompanyIdentityErrors } from '../utils/companyFieldErrors';
 import { GSTIN_LENGTH, gstinError, normalizeGstinInput } from '../utils/gstin';
 import FirstBusinessSetup from '../components/FirstBusinessSetup';
+import InvoiceDesignCard from '../components/InvoiceDesignCard';
+import InvoiceDesignPreview from '../components/InvoiceDesignPreview';
+import { invoiceDesignFromProfile, invoiceDesignSaveBody, isInvoiceDesignDirty } from '../utils/invoiceDesign';
+import InvoiceTextStylesSection from '../components/InvoiceTextStylesSection';
+import { adoptCompanyId } from '../lib/pageCompany';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -820,6 +825,13 @@ export default function CompanyPage() {
   const [gstOpen, setGstOpen] = useState(false);
   const nameEditedRef = useRef(false);
   const [additionalSaving, setAdditionalSaving] = useState(false);
+  // Invoice design has its own state and its own Save, apart from `form`, so
+  // the main company Save never sends these three fields.
+  const [designChoice, setDesignChoice] = useState<InvoiceDesignChoice>(() => invoiceDesignFromProfile(null));
+  const [savedDesign, setSavedDesign] = useState<InvoiceDesignChoice>(() => invoiceDesignFromProfile(null));
+  const savedDesignRef = useRef(savedDesign);
+  const [designSaving, setDesignSaving] = useState(false);
+  const [designPreviewOpen, setDesignPreviewOpen] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [initialSetupRequired, setInitialSetupRequired] = useState<boolean | null>(null);
@@ -873,6 +885,14 @@ export default function CompanyPage() {
       if (loaded.gst) setGstOpen(true);
       setSavedForm(loaded);
       setAdditionalInfo(data.additional_company_info || '');
+      // A logo upload reloads the profile; keep unsaved design picks, only move the saved baseline.
+      const design = invoiceDesignFromProfile(data);
+      // Read the old baseline now: React runs the updater later, after the ref below
+      // already holds the new one, which made every fresh load look "unsaved".
+      const previousSaved = savedDesignRef.current;
+      setDesignChoice((current) => (isInvoiceDesignDirty(current, previousSaved) ? current : design));
+      savedDesignRef.current = design;
+      setSavedDesign(design);
       if (data.logo_data && data.logo_mime_type) {
         setLogoUrl(`data:${data.logo_mime_type};base64,${data.logo_data}`);
       } else {
@@ -893,6 +913,26 @@ export default function CompanyPage() {
       }
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function saveInvoiceDesign() {
+    if (designSaving) return;
+    setDesignSaving(true);
+    setError('');
+    setSuccess('');
+    try {
+      const response = await api.put<CompanyProfile>('/company/invoice-design', invoiceDesignSaveBody(designChoice));
+      const saved = invoiceDesignFromProfile(response.data);
+      setDesignChoice(saved);
+      savedDesignRef.current = saved;
+      setSavedDesign(saved);
+      setSuccess('Invoice design saved');
+    } catch (err) {
+      // The choices stay on screen and unsaved, so the user can try again.
+      setError(getApiErrorMessage(err, 'Could not save invoice design. Check your connection and try again.'));
+    } finally {
+      setDesignSaving(false);
     }
   }
 
@@ -1041,7 +1081,7 @@ export default function CompanyPage() {
         const created = await api.post<CompanyProfile>('/company/companies', payload, {
           params: { first_setup: true },
         });
-        localStorage.setItem('active_company_id', String(created.data.id));
+        adoptCompanyId(String(created.data.id));
       } else {
         // A profile that exists but was never named (a fresh self-hosted install).
         await api.put<CompanyProfileUpdate>('/company/', payload);
@@ -1267,6 +1307,36 @@ export default function CompanyPage() {
           </article>
         </section>
       )}
+
+      {/* -------- Invoice design -------- */}
+      {!loading && !noCompany && (
+        <section className="content-grid content-grid--single">
+          <InvoiceDesignCard
+            value={designChoice}
+            onChange={setDesignChoice}
+            hasLogo={Boolean(logoUrl)}
+            saving={designSaving}
+            dirty={isInvoiceDesignDirty(designChoice, savedDesign)}
+            onPreview={() => setDesignPreviewOpen(true)}
+            onSave={() => { void saveInvoiceDesign(); }}
+            textStyles={(
+              <InvoiceTextStylesSection
+                design={designChoice.invoice_design}
+                accent={designChoice.invoice_accent}
+                value={designChoice.invoice_text_styles}
+                onChange={(next) => setDesignChoice((current) => ({ ...current, invoice_text_styles: next }))}
+              />
+            )}
+          />
+        </section>
+      )}
+      {designPreviewOpen ? (
+        <InvoiceDesignPreview
+          choice={designChoice}
+          onClose={() => setDesignPreviewOpen(false)}
+          onError={setError}
+        />
+      ) : null}
 
       <section className="content-grid">
         <article className="panel stack">

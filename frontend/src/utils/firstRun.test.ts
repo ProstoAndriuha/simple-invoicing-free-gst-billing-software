@@ -1,5 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { hasComposerDocumentParam, isFirstRun, showBillTypeRow, voucherTypeOptions } from './getStarted';
+import { hasComposerDocumentParam, isFirstRun, opensQuotationComposer, showBillTypeRow, urlPicksBillType, voucherTypeLabel, voucherTypeOptions } from './getStarted';
+
+describe('quotation entry context', () => {
+  it.each(['new=quotation', 'new=proforma', 'edit_quotation=42', 'edit_quotation='])('restricts %s to offers, including a locked edit', (query) => {
+    const openedAsQuote = opensQuotationComposer(new URLSearchParams(query));
+    expect(openedAsQuote).toBe(true);
+    expect(voucherTypeLabel({ openedAsQuote })).toBe('Document type');
+    expect(voucherTypeOptions({ openedAsQuote, firstRunChange: false, allowOffers: !query.startsWith('edit_quotation') })).toEqual([
+      { value: 'quotation', label: 'Quotation' },
+      { value: 'proforma', label: 'Proforma invoice' },
+    ]);
+  });
+
+  it.each(['', 'new=sales', 'new=purchase', 'edit=42', 'duplicate=42', 'from_quotation=42', 'from_challan=42'])('keeps invoice workflows unrestricted: %s', (query) => {
+    expect(opensQuotationComposer(new URLSearchParams(query))).toBe(false);
+  });
+
+  it('preserves the labels for first-bill Change and normal invoices', () => {
+    expect(voucherTypeLabel({ afterChange: true })).toBe('Bill type');
+    expect(voucherTypeLabel({})).toBe('Bill type');
+    expect(voucherTypeLabel({ openedAsQuote: true, afterChange: true })).toBe('Document type');
+  });
+});
 
 const base = { urlPicksDocument: false, voucherType: 'sales', locked: false, changeChosen: false } as const;
 
@@ -24,6 +46,23 @@ describe('hasComposerDocumentParam', () => {
     expect(hasComposerDocumentParam(new URLSearchParams(''))).toBe(false);
     expect(hasComposerDocumentParam(new URLSearchParams('add=product'))).toBe(false);
     expect(hasComposerDocumentParam(new URLSearchParams('add=customer'))).toBe(false);
+  });
+});
+
+describe('urlPicksBillType', () => {
+  /* #1242: a copied or repeated bill is a new bill, so it keeps the Bill type row. */
+  it.each(['duplicate', 'repeat'])('%s does not pick the bill type', (key) => {
+    expect(urlPicksBillType(new URLSearchParams(`${key}=12`))).toBe(false);
+    expect(showBillTypeRow({ ...base, urlPicksDocument: urlPicksBillType(new URLSearchParams(`${key}=12`)) })).toBe(true);
+  });
+
+  it.each(['new', 'edit', 'edit_quotation', 'from_quotation', 'from_challan'])('%s picks the bill type', (key) => {
+    expect(urlPicksBillType(new URLSearchParams(`${key}=1`))).toBe(true);
+    expect(showBillTypeRow({ ...base, urlPicksDocument: urlPicksBillType(new URLSearchParams(`${key}=1`)) })).toBe(false);
+  });
+
+  it('a copied purchase bill still shows the dropdown', () => {
+    expect(showBillTypeRow({ ...base, voucherType: 'purchase', urlPicksDocument: urlPicksBillType(new URLSearchParams('duplicate=7')) })).toBe(false);
   });
 });
 

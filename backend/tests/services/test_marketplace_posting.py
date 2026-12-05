@@ -768,3 +768,32 @@ class TestAcceptTimeStockCheck:
         assert sync_service.run_auto_accept(db_session, connection, client) == 0
         db_session.refresh(order)
         assert order.state == "pending"
+
+
+@pytest.mark.parametrize("side", ["sell", "buy"])
+def test_non_slab_rate_blocks_marketplace_sales_but_preserves_supplier_purchase(db_session, side):
+    company = make_company(db_session)
+    user = make_user(db_session)
+    make_fy(db_session, company.id)
+    connection = make_connection(db_session, company.id, user.id)
+    if side == "sell":
+        product = make_product(db_session, company.id)
+        make_listing(db_session, company.id, product.id)
+    order = make_order(db_session, company.id, side=side,
+                       state="accepted" if side == "sell" else "posted", gst_rate="17.99")
+    if side == "buy":
+        order.seller_invoice_number = "SUP-INV-1"
+    db_session.commit()
+    result = posting_service.post_order(db_session, connection, order.id)
+    db_session.refresh(order)
+    if side == "sell":
+        assert result == "failed"
+        assert "Allowed rates" in order.posting_error
+        assert order.posted_invoice_id is None
+        assert db_session.query(Invoice).count() == 0
+        assert inventory_of(db_session, company.id, product.id) == 100
+    else:
+        assert result == "posted"
+        invoice = db_session.get(Invoice, order.posted_invoice_id)
+        assert invoice.voucher_type == "purchase"
+        assert invoice.items[0].gst_rate == Decimal("17.99")

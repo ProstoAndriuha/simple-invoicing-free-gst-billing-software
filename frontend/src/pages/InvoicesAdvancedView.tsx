@@ -761,6 +761,7 @@ export default function InvoicesAdvancedView() {
           invoice={previewInvoice}
           onClose={closePreview}
           onError={setActionError}
+          onSuccess={setActionSuccess}
           onPaymentRecorded={handlePaymentRecorded}
         />
       )}

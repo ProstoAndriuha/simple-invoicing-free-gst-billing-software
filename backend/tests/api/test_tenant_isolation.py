@@ -884,3 +884,13 @@ def test_oauth_admin_scope_follows_the_membership_role(db_session, tenants):
     tenants.user_a.role = UserRole.admin
     db_session.commit()
     assert SCOPE_ADMIN not in _filter_scopes_to_user(db_session, requested, tenants.user_a, gamma.id)
+
+
+def test_company_profile_with_another_tenants_company_header_is_forbidden(client, tenants, act_as):
+    # GET honours X-Company-Id like PUT does, so it must refuse a company the
+    # user is not a member of (and an unknown id, indistinguishably).
+    act_as(tenants.user_b)
+    for company_id in (tenants.company_a, tenants.company_a + 1000):
+        response = client.get("/api/company/", headers=_headers(company_id))
+        assert response.status_code == 403, response.text
+        assert "Alpha" not in response.text

@@ -844,17 +844,22 @@ test.describe('Invoices', () => {
     // Open preview and click Download PDF — intercept the network request
     await openInvoiceFeed(page);
     const invoiceCard = page.locator('.invoice-compact-card', { hasText: ledgerName }).first();
+    // The preview makes the PDF when it opens, and Download saves that same PDF.
+    const pdfResponsePromise = page.waitForResponse(res => /\/invoices\/\d+\/pdf(\?|$)/.test(res.url()));
     await invoiceCard.getByRole('button', { name: /^View invoice/ }).click();
 
     const modal = page.locator('[role="dialog"]');
     await expect(modal).toBeVisible();
 
-    const [pdfResponse] = await Promise.all([
-      page.waitForResponse(res => /\/invoices\/\d+\/pdf(\?|$)/.test(res.url())),
-      modal.locator('[aria-label="Download invoice PDF"]').click(),
-    ]);
+    const pdfResponse = await pdfResponsePromise;
     expect(pdfResponse.status()).toBe(200);
     expect(pdfResponse.headers()['content-type']).toContain('application/pdf');
+
+    await expect(modal.locator('iframe.invoice-pdf-viewer__frame')).toBeVisible();
+    const download = page.waitForEvent('download');
+    await modal.locator('[aria-label="Download invoice PDF"]').click();
+    expect((await download).suggestedFilename()).toMatch(/^invoice_.+\.pdf$/);
+    await expectSuccess(page, /^invoice_.+\.pdf downloaded\. Check your Downloads\.$/);
   });
 
   test('sales invoice PDF endpoint returns 200 and application/pdf', async ({ authedPage: page }) => {
@@ -873,16 +878,21 @@ test.describe('Invoices', () => {
 
     await openInvoiceFeed(page);
     const invoiceCard = page.locator('.invoice-compact-card', { hasText: ledgerName }).first();
+    // The preview makes the PDF when it opens, and Download saves that same PDF.
+    const pdfResponsePromise = page.waitForResponse(res => /\/invoices\/\d+\/pdf(\?|$)/.test(res.url()));
     await invoiceCard.getByRole('button', { name: /^View invoice/ }).click();
 
     const modal = page.locator('[role="dialog"]');
     await expect(modal).toBeVisible();
 
-    const [pdfResponse] = await Promise.all([
-      page.waitForResponse(res => /\/invoices\/\d+\/pdf(\?|$)/.test(res.url())),
-      modal.locator('[aria-label="Download invoice PDF"]').click(),
-    ]);
+    const pdfResponse = await pdfResponsePromise;
     expect(pdfResponse.status()).toBe(200);
     expect(pdfResponse.headers()['content-type']).toContain('application/pdf');
+
+    await expect(modal.locator('iframe.invoice-pdf-viewer__frame')).toBeVisible();
+    const download = page.waitForEvent('download');
+    await modal.locator('[aria-label="Download invoice PDF"]').click();
+    expect((await download).suggestedFilename()).toMatch(/^invoice_.+\.pdf$/);
+    await expectSuccess(page, /^invoice_.+\.pdf downloaded\. Check your Downloads\.$/);
   });
 });

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, joinedload
 from src.api.deps import get_active_company, get_current_user, require_company_role
 from src.core.analytics import distinct_id_for, track
 from src.db.session import get_db
-from src.services.gst_tax_service import india_now, money
+from src.services.gst_tax_service import india_now, money, to_india_naive
 from src.models.buyer import Buyer as Ledger
 from src.models.company_account import CompanyAccount
 from src.models.company import CompanyProfile
@@ -132,8 +132,11 @@ def create_payment(
     if payload.account_id is not None:
       selected_account = _get_active_account(db, payload.account_id, company_id)
 
-    payment_date = payload.date or india_now()
-    payment_day = payment_date.date() if hasattr(payment_date, "date") else payment_date
+    # One value feeds the FY check, the number series and the stored date: the
+    # India wall-clock time, so an offset-bearing date cannot land in one day
+    # for the check and another in the database (#1316).
+    payment_date = to_india_naive(payload.date) if payload.date else india_now()
+    payment_day = payment_date.date()
 
     active_fy = get_active_fy(db, company_id=company_id)
     fy_for_payment = active_fy
@@ -286,6 +289,19 @@ def update_payment(
     if not payment:
         raise HTTPException(status_code=404, detail="Payment not found")
 
+    # A numbered receipt or payment cannot become an opening balance, and the
+    # reverse: the voucher would keep its PAY-... number, which an opening
+    # balance never has, and the ledger would swing instead of the edit, so a
+    # customer appears to owe the money they paid (#1363). The edit dialog only
+    # offers Receipt and Payment; this is API only.
+    if payload.voucher_type != payment.voucher_type and (
+        payload.voucher_type == "opening_balance" or payment.voucher_type == "opening_balance"
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="A receipt or payment cannot become an opening balance, and the reverse",
+        )
+
     next_ledger_id = payment.ledger_id
     _ensure_single_opening_balance(
         db,
@@ -328,7 +344,7 @@ def update_payment(
     # numbered voucher's date that no financial year covers (#1132); an
     # opening balance has no number and may sit before the first year.
     if payload.date is not None and getattr(payment, "financial_year_id", None) is not None:
-        new_day = payload.date.date() if hasattr(payload.date, "date") else payload.date
+        new_day = to_india_naive(payload.date).date()
         current_day = payment.date.date() if payment.date else None
         date_fy = get_fy_for_date(db, new_day, company_id=company_id) if new_day != current_day else None
         if (
@@ -356,12 +372,16 @@ def update_payment(
 
     payment.voucher_type = payload.voucher_type
     payment.amount = payload.amount
-    payment.account_id = payload.account_id
+    if "account_id" in payload.model_fields_set:
+        payment.account_id = payload.account_id
     if payload.date is not None:
-        payment.date = payload.date
-    payment.mode = payload.mode.strip() if payload.mode else None
-    payment.reference = payload.reference.strip() if payload.reference else None
-    payment.notes = payload.notes.strip() if payload.notes else None
+        payment.date = to_india_naive(payload.date)
+    if "mode" in payload.model_fields_set:
+        payment.mode = payload.mode.strip() if payload.mode else None
+    if "reference" in payload.model_fields_set:
+        payment.reference = payload.reference.strip() if payload.reference else None
+    if "notes" in payload.model_fields_set:
+        payment.notes = payload.notes.strip() if payload.notes else None
     if payload.invoice_allocations is not None:
         sync_payment_allocations(
           db,

@@ -3,6 +3,7 @@ import axios from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import api, { getApiErrorDetails, getApiErrorMessage, getBlobErrorMessage, setSessionEndedHandler } from './client';
+import { checkForCompanySwitch, forgetPageCompanyId, getCompanySwitch, getPageCompanyId, settlePageCompanyId } from '../lib/pageCompany';
 
 /* Node environment, no DOM: storage is an in-memory stub and the WebView bridge
    a stubbed window. The API's transport is replaced with an adapter that only
@@ -41,6 +42,7 @@ beforeEach(() => {
     location: { pathname: '/invoices-view', search: '?page=2', assign: vi.fn() },
   });
   session.token = 'old-access';
+  forgetPageCompanyId();
   setSessionEndedHandler({
     getSession: () => (session.token ? { email: session.email } : null),
     logout: storeLogout,
@@ -317,9 +319,14 @@ describe('reading API errors', () => {
   });
 });
 
+/** What /auth/me settles on page load (#1313). */
+function tabCompany(id: string) {
+  settlePageCompanyId(id);
+}
+
 describe('stale company id', () => {
   it('drops the stored id and retries once without it on 404 Company not found', async () => {
-    store.active_company_id = '999';
+    tabCompany('999');
     api.defaults.adapter = async (config) => {
       if (config.headers['X-Company-Id']) {
         const detail = { detail: 'Company not found' };
@@ -334,7 +341,7 @@ describe('stale company id', () => {
   });
 
   it('clears the stale id but does not retry a POST', async () => {
-    store.active_company_id = '999';
+    tabCompany('999');
     let calls = 0;
     api.defaults.adapter = async (config) => {
       calls += 1;
@@ -349,7 +356,7 @@ describe('stale company id', () => {
   });
 
   it('retries a read once without the id on the shared-hosting 403', async () => {
-    store.active_company_id = '999';
+    tabCompany('999');
     api.defaults.adapter = async (config) => {
       if (config.headers['X-Company-Id']) {
         const detail = { detail: 'You do not have access to this company' };
@@ -364,11 +371,11 @@ describe('stale company id', () => {
   });
 
   it('keeps a corrected id when the stored id changed while the request was in flight', async () => {
-    store.active_company_id = '999';
+    tabCompany('999');
     api.defaults.adapter = async (config) => {
       if (config.headers['X-Company-Id'] === '999') {
         // /auth/me's correction landing mid-flight.
-        store.active_company_id = '100';
+        tabCompany('100');
         const detail = { detail: 'Company not found' };
         throw new AxiosError('Company not found', 'ERR_BAD_RESPONSE', config, null,
           { data: detail, status: 404, statusText: 'Not Found', headers: {}, config } as AxiosResponse);
@@ -381,7 +388,7 @@ describe('stale company id', () => {
   });
 
   it('does not retry other 404s', async () => {
-    store.active_company_id = '999';
+    tabCompany('999');
     api.defaults.adapter = async (config) => {
       const detail = { detail: 'Not found' };
       throw new AxiosError('Not found', 'ERR_BAD_RESPONSE', config, null,
@@ -390,5 +397,93 @@ describe('stale company id', () => {
 
     await expect(api.get('/company/')).rejects.toMatchObject({ response: { status: 404 } });
     expect(store.active_company_id).toBe('999');
+  });
+});
+
+describe('a tab keeps its own company (#1313)', () => {
+  function recordCompanyHeaders() {
+    const sent: Array<{ url?: string; company: unknown }> = [];
+    api.defaults.adapter = async (config) => {
+      sent.push({ url: config.url, company: config.headers['X-Company-Id'] });
+      return respond(config, 200);
+    };
+    return sent;
+  }
+
+  it('sends the company the page settled on, not whatever localStorage says now', async () => {
+    const sent = recordCompanyHeaders();
+    tabCompany('1');
+    // Another tab switches company, or someone edits localStorage by hand.
+    store.active_company_id = '2';
+
+    await api.get('/ledgers/');
+
+    expect(sent).toEqual([{ url: '/ledgers/', company: '1' }]);
+  });
+
+  it('holds every request while another tab\'s switch is unanswered, so none reaches either company', async () => {
+    const sent = recordCompanyHeaders();
+    tabCompany('1');
+    store.active_company_id = '2';
+    checkForCompanySwitch();
+
+    let settled = false;
+    const save = api.post('/invoices/').finally(() => { settled = true; });
+    const quickAddCustomer = api.post('/ledgers/');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(sent).toEqual([]);
+    expect(settled).toBe(false);
+
+    // The other tab switches back (A to B to A): the held requests go to this tab's company.
+    store.active_company_id = '1';
+    checkForCompanySwitch();
+    await Promise.all([save, quickAddCustomer]);
+
+    expect(sent).toEqual([{ url: '/invoices/', company: '1' }, { url: '/ledgers/', company: '1' }]);
+  });
+
+  it('lets the dialog\'s own requests through, without a company header', async () => {
+    const sent = recordCompanyHeaders();
+    tabCompany('1');
+    store.active_company_id = '2';
+    checkForCompanySwitch();
+
+    await api.get('/company/companies', { bypassCompanySwitch: true });
+    await api.post('/company/select/1', undefined, { bypassCompanySwitch: true });
+
+    expect(sent).toEqual([
+      { url: '/company/companies', company: undefined },
+      { url: '/company/select/1', company: undefined },
+    ]);
+  });
+
+  it('does not fall back to the server\'s company on a stale-id 404 while a switch is unanswered', async () => {
+    let calls = 0;
+    api.defaults.adapter = async (config) => {
+      calls += 1;
+      // The switch lands while this read is in flight.
+      store.active_company_id = '2';
+      checkForCompanySwitch();
+      const detail = { detail: 'Company not found' };
+      throw new AxiosError('Company not found', 'ERR_BAD_RESPONSE', config, null,
+        { data: detail, status: 404, statusText: 'Not Found', headers: {}, config } as AxiosResponse);
+    };
+    tabCompany('1');
+
+    let settled = false;
+    const read = api.get('/company/').finally(() => { settled = true; }).catch((error) => error);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(calls).toBe(1);
+    expect(settled).toBe(false);
+    expect(getPageCompanyId()).toBe('1');
+    expect(getCompanySwitch()).toEqual({ pageCompanyId: '1', storedCompanyId: '2' });
+
+    // Released without a retry once the switch is gone.
+    store.active_company_id = '1';
+    checkForCompanySwitch();
+    await expect(read).resolves.toMatchObject({ response: { status: 404 } });
+    expect(calls).toBe(1);
   });
 });

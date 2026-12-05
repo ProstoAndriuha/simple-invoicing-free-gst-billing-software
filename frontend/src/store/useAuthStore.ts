@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import api from '../api/client';
 import { identifyUser, resetAnalyticsUser } from '../lib/analytics';
 import { postToNative } from '../lib/nativeBridge';
+import { forgetPageCompanyId, settlePageCompanyId } from '../lib/pageCompany';
 import { markSignedInBefore } from '../utils/nextPath';
 import { queryClient } from '../lib/queryClient';
 import type { AuthToken, UserProfile } from '../types/api';
@@ -87,11 +88,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
     try {
       const res = await api.get<UserProfile>('/auth/me');
-      if (typeof res.data.active_company_id === 'number') {
-        localStorage.setItem('active_company_id', String(res.data.active_company_id));
-      } else {
-        localStorage.removeItem('active_company_id');
-      }
+      // The company this tab works in from now on (#1313): requests send this
+      // id, and a different stored id later means another tab switched.
+      settlePageCompanyId(typeof res.data.active_company_id === 'number' ? String(res.data.active_company_id) : null);
       set({
         userRole: res.data.role,
         companyRole: res.data.company_role ?? null,
@@ -101,6 +100,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         firstInvoiceTourStatus: res.data.first_invoice_tour_status ?? null,
       });
     } catch {
+      // Keep the company the page loaded with.
+      settlePageCompanyId();
       set({ userRole: null, companyRole: null, canManagePlatform: false, profileLoaded: true, fullName: null, firstInvoiceTourStatus: undefined });
     }
   },
@@ -146,7 +147,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     resetAnalyticsUser();
     localStorage.removeItem('token');
     localStorage.removeItem('refresh_token');
-    localStorage.removeItem('active_company_id');
+    forgetPageCompanyId();
     // The mobile app holds its own copy of the tokens; this is what sends it
     // back to its native login screen instead of reloading us signed in.
     if (notifyNative) {

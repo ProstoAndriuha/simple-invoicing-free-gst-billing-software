@@ -38,6 +38,7 @@ export default function DashboardPage() {
   const [previewInvoice, setPreviewInvoice] = useState<Invoice | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
   // Kept apart from `error`: dismissing the toast clears the error string,
   // but a failed load must still not look like an empty business.
   const [loadFailed, setLoadFailed] = useState(false);
@@ -183,7 +184,7 @@ export default function DashboardPage() {
         <div className="status-chip">Backend synced</div>
       </section>
 
-      <StatusToasts error={error} onClearError={() => setError('')} onClearSuccess={() => {}} />
+      <StatusToasts error={error} success={success} onClearError={() => setError('')} onClearSuccess={() => setSuccess('')} />
       <GetStartedChecklist metrics={metrics} />
       <FirstInvoiceTourOffer metrics={metrics} />
       <section className="stats-grid stats-grid--dense">
@@ -366,6 +367,7 @@ export default function DashboardPage() {
           invoice={previewInvoice}
           onClose={() => setPreviewInvoice(null)}
           onError={(message) => setError(message)}
+          onSuccess={setSuccess}
         />
       ) : null}
     </div>

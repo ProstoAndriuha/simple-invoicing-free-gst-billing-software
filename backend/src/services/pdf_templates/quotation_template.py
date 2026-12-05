@@ -21,6 +21,7 @@ from src.models.quotation import DOCUMENT_PROFORMA, STATUS_CANCELLED, Quotation
 from src.services.gst_tax_service import india_today, to_india_date
 
 from .builders import (
+    terms_lines,
     _address_html,
     _amount_in_words_indian,
     _build_invoice_discount_html,
@@ -190,8 +191,7 @@ def _build_quotation_html(
     if quotation.company_terms_text:
         terms_items = "".join(
             f'<div class="sheet__terms-item">{_e(line)}</div>'
-            for line in quotation.company_terms_text.split("\n")
-            if line.strip()
+            for line in terms_lines(quotation.company_terms_text)
         )
         if terms_items:
             terms_html = f"""

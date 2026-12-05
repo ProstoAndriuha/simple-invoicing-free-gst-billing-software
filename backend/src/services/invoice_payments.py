@@ -432,7 +432,17 @@ def _validate_payment_allocations_detailed(
 
         summary = summaries[invoice.id]
         available_amount = _money(Decimal(str(summary.remaining_amount)))
-        if allocated_amount + tds_amount > available_amount:
+        # An edit may keep, or lower, what this payment already settles on the
+        # invoice even when a later credit note has left it over-covered: that
+        # money was received, and the excess is the party's credit (#1367).
+        # Only an increase has to fit in what remains.
+        previous = previous_allocations.get(invoice.id)
+        previous_settled = (
+            _money(Decimal(str(previous.allocated_amount or 0)) + Decimal(str(previous.tds_amount or 0)))
+            if previous is not None
+            else Decimal("0.00")
+        )
+        if allocated_amount + tds_amount > max(available_amount, previous_settled):
             if tds_amount > 0:
                 raise HTTPException(
                     status_code=400,

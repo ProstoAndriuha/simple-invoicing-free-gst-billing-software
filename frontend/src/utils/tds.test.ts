@@ -62,6 +62,33 @@ describe('validateTdsAllocations', () => {
   it('accepts cash + TDS equal to remaining', () => {
     expect(validateTdsAllocations([{ invoice_id: 1, allocated_amount: 900, tds_amount: 100, tds_section_id: 5 }], outstanding)).toBeNull();
   });
+
+  describe('editing a receipt on a bill a credit note left over-covered (#1367)', () => {
+    // Bill 1,000 paid 1,000, then a 300 credit note: without this receipt 700 remains.
+    const credited = [{ id: 1, invoice_number: 'INV-1', remaining_amount: 700 }];
+    const saved = [{ invoice_id: 1, allocated_amount: 1000, tds_amount: 0 }];
+    it('allows the saved allocation unchanged', () => {
+      expect(validateTdsAllocations([{ invoice_id: 1, invoice_number: 'INV-1', allocated_amount: 1000, tds_amount: 0 }], credited, saved))
+        .toBeNull();
+    });
+    it('allows a lower allocation still above what remains', () => {
+      expect(validateTdsAllocations([{ invoice_id: 1, invoice_number: 'INV-1', allocated_amount: 800 }], credited, saved)).toBeNull();
+    });
+    it('still refuses an increase beyond what remains', () => {
+      expect(validateTdsAllocations([{ invoice_id: 1, invoice_number: 'INV-1', allocated_amount: 1000.01 }], credited, saved))
+        .toBe('Cash and TDS for INV-1 exceed the amount remaining on it');
+    });
+    it('counts saved cash and TDS together', () => {
+      const savedWithTds = [{ invoice_id: 1, allocated_amount: 900, tds_amount: 100 }];
+      expect(validateTdsAllocations([{ invoice_id: 1, invoice_number: 'INV-1', allocated_amount: 850, tds_amount: 150, tds_section_id: 5 }], credited, savedWithTds))
+        .toBeNull();
+      expect(validateTdsAllocations([{ invoice_id: 1, invoice_number: 'INV-1', allocated_amount: 850, tds_amount: 151, tds_section_id: 5 }], credited, savedWithTds))
+        .toMatch(/exceed/);
+    });
+    it('refuses it without the saved allocations, as before', () => {
+      expect(validateTdsAllocations([{ invoice_id: 1, invoice_number: 'INV-1', allocated_amount: 1000 }], credited)).toMatch(/exceed/);
+    });
+  });
 });
 
 describe('sectionOptionLabel', () => {

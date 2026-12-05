@@ -1,4 +1,5 @@
-import api, { cleanParams, getBlobErrorMessage } from '../../api/client';
+import api, { cleanParams, toBlobRequestError } from '../../api/client';
+import { PDF_REQUEST_TIMEOUT_MS } from '../../utils/pdfDownload';
 import type {
   DeliveryChallan,
   PdfPaper,
@@ -70,9 +71,9 @@ export async function convertDeliveryChallan(id: number, payload: DeliveryChalla
  */
 export async function fetchDeliveryChallanPdf(id: number, copies: number, fallback: string, paper?: PdfPaper): Promise<Blob> {
   try {
-    const response = await api.get(`/delivery-challans/${id}/pdf`, { params: { copies, paper }, responseType: 'blob' });
+    const response = await api.get(`/delivery-challans/${id}/pdf`, { params: { copies, paper }, responseType: 'blob', timeout: PDF_REQUEST_TIMEOUT_MS });
     return response.data as Blob;
   } catch (err) {
-    throw new Error(await getBlobErrorMessage(err, fallback));
+    throw await toBlobRequestError(err, fallback);
   }
 }

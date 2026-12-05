@@ -61,7 +61,7 @@ def create_invoice_record(
         active_financial_year_id=active_fy.id if active_fy else None,
     )
 
-    warnings: list[str] = []
+    warnings = InvoiceProcessor.purchase_gst_warnings(invoice, company)
     if active_fy and payload.invoice_date:
         if not (active_fy.start_date <= payload.invoice_date <= active_fy.end_date):
             warnings.append("invoice_date_outside_fy")

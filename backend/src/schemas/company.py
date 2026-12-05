@@ -1,7 +1,52 @@
-from pydantic import BaseModel, Field, field_validator, model_validator
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 from src.core.validation import normalize_gstin, normalize_pan, normalize_tan, pan_from_gstin
 from src.services.pdf_paper import Paper
+from src.services.pdf_templates.invoice_design import (
+    DEFAULT_INVOICE_ACCENT,
+    DEFAULT_INVOICE_DESIGN,
+    DEFAULT_INVOICE_LOGO_POSITION,
+    InvoiceAccentName,
+    InvoiceDesignName,
+    InvoiceFont,
+    InvoiceLogoPosition,
+)
+
+
+# Highlight styles and the bill's font (#1307 PR 2). Every value is optional:
+# null = as the design prints it. The colours are names from a short preset list
+# (src/services/pdf_templates/invoice_design.py), never a hex value.
+class InvoicePartStyle(BaseModel):
+    """Serial / IMEI numbers and the item name: bold, italic, 4 colours."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    bold: StrictBool | None = None
+    italic: StrictBool | None = None
+    colour: Literal["black", "design", "red", "green"] | None = None
+
+
+class InvoiceDescriptionStyle(BaseModel):
+    """The item description gets a little more: underline, 6 colours and a size."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    bold: StrictBool | None = None
+    italic: StrictBool | None = None
+    underline: StrictBool | None = None
+    colour: Literal["black", "grey", "design", "red", "green", "blue"] | None = None
+    size: Literal["same", "smaller"] | None = None
+
+
+class InvoiceTextStyles(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    serials: InvoicePartStyle = Field(default_factory=InvoicePartStyle)
+    description: InvoiceDescriptionStyle = Field(default_factory=InvoiceDescriptionStyle)
+    item_name: InvoicePartStyle = Field(default_factory=InvoicePartStyle)
+    font: InvoiceFont | None = None
 
 
 class CompanyTermOut(BaseModel):
@@ -92,7 +137,10 @@ class CompanyProfileUpdate(CompanyProfileBase):
 
     @model_validator(mode="after")
     def derive_pan_from_gstin(self):
-        if not self.pan:
+        # Only when the request carries a GSTIN or a blank PAN: assigning here
+        # marks `pan` as sent, and an update that sends neither keeps the saved
+        # PAN (#1348).
+        if not self.pan and {"pan", "gst"} & self.model_fields_set:
             self.pan = pan_from_gstin(self.gst)
         return self
 
@@ -100,6 +148,15 @@ class CompanyProfileUpdate(CompanyProfileBase):
 class CompanyProfileOut(CompanyProfileBase):
     id: int
     default_pdf_paper: Paper = "a4"
+    # The invoice design (#1307), as it prints: a never-picked value comes back as
+    # its default. Not on CompanyProfileBase, so the company form's PUT (which
+    # sends the whole form back) can never reset it; PUT /company/invoice-design
+    # changes it.
+    invoice_design: InvoiceDesignName = DEFAULT_INVOICE_DESIGN
+    invoice_accent: InvoiceAccentName = DEFAULT_INVOICE_ACCENT
+    invoice_logo_position: InvoiceLogoPosition = DEFAULT_INVOICE_LOGO_POSITION
+    # Highlight styles and font (#1307 PR 2), as saved: null = the design's own look.
+    invoice_text_styles: InvoiceTextStyles = Field(default_factory=InvoiceTextStyles)
     enable_purchase_tds: bool = False
     enable_tcs: bool = False
     logo_data: str | None = None
@@ -108,6 +165,18 @@ class CompanyProfileOut(CompanyProfileBase):
 
     class Config:
         from_attributes = True
+
+
+class InvoiceDesignUpdate(BaseModel):
+    """PUT /company/invoice-design: all three, so the saved design is never half-set.
+
+    ``invoice_text_styles`` (#1307 PR 2) is optional: left out, the saved styles
+    stay; sent, it replaces them (``null`` or ``{}`` clears them)."""
+
+    invoice_design: InvoiceDesignName
+    invoice_accent: InvoiceAccentName
+    invoice_logo_position: InvoiceLogoPosition
+    invoice_text_styles: InvoiceTextStyles | None = None
 
 
 class CompanyProfileOutWithLogo(CompanyProfileOut):

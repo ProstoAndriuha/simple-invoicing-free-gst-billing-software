@@ -275,7 +275,7 @@ class TestPdf:
 
         assert '<span class="muted-text">Bill discount: -₹50.00 (taxable ₹250.00)</span>' in html
         assert "<p><b>Taxable value: ₹250.00</b></p>" in html
-        totals = _text(html.split('<p class="eyebrow">Tax breakup</p>')[1].split("Authorized by")[0])
+        totals = _text(html.split('<p class="eyebrow">Tax breakup</p>')[1].split("Tax payable on reverse charge")[0])
         order = ["Subtotal: ₹300.00", "Discount: -₹50.00", "Taxable value: ₹250.00", "CGST: ₹22.50", "SGST: ₹22.50",
                  "Total tax: ₹45.00", "Total due", "₹295.00"]
         positions = [totals.index(label) for label in order]

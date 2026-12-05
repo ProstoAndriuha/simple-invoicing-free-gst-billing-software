@@ -90,8 +90,15 @@ test.describe('Ledgers CRUD', () => {
     await updatedRow.locator('[aria-label^="View ledger"]').click();
 
     await expect(page.locator('h1')).toContainText(name, { timeout: Number((globalThis as any).process?.env?.E2E_EXPECT_TIMEOUT_MS || '5000') });
-    await expect(page.locator('.invoice-row', { hasText: 'Opening Balance' }).first()).toBeVisible({ timeout: Number((globalThis as any).process?.env?.E2E_EXPECT_TIMEOUT_MS || '5000') });
-    await page.click('button:has-text("Edit Ledger")');
+    // The statement opens on the financial year's first day, the date of the
+    // opening balance voucher, so the voucher is the statement's opening: it
+    // shows once, as Opening, and is neither a voucher row nor a period credit (#1315).
+    const summary = page.locator('.summary-box__stat');
+    await expect(summary.filter({ hasText: 'Opening' })).toContainText('-₹125.00');
+    await expect(summary.filter({ hasText: 'Debit' })).toContainText('₹0.00');
+    await expect(summary.filter({ hasText: 'Credit' })).toContainText('₹0.00');
+    await expect(page.locator('.invoice-row', { hasText: 'Opening Balance' })).toHaveCount(0);
+    await page.click('button[aria-label="Edit ledger"]');
     await expect(page.locator('h1')).toContainText('Edit ledger', { timeout: Number((globalThis as any).process?.env?.E2E_EXPECT_TIMEOUT_MS || '5000') });
     await expect(page.locator('#ledger-opening-balance')).toHaveValue('125');
     await expect(page.locator('#ledger-opening-balance-side')).toHaveValue('credit');

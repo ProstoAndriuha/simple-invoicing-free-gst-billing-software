@@ -21,6 +21,7 @@ function invoice(overrides: Partial<Invoice>): Invoice {
     ledger_id: 7,
     ledger_name: 'Demo Traders',
     ledger_phone: '98765 43210',
+    ledger: { phone_number: '98765 43210' } as Invoice['ledger'],
     items: [],
     ...overrides,
   } as Invoice;
@@ -59,7 +60,7 @@ describe('DueInvoiceRow', () => {
     }
   });
 
-  test('with a phone: labelled primary Remind on WhatsApp to wa.me/<number>, no hint', () => {
+  test('with a phone: labelled primary Remind on WhatsApp to wa.me/<number>, no missing-phone note', () => {
     const html = render(invoice({}));
     expect(html).toContain('button--primary');
     expect(html).toContain('>Remind on WhatsApp<');
@@ -67,14 +68,50 @@ describe('DueInvoiceRow', () => {
     expect(html).toContain('aria-label="WhatsApp reminder to Demo Traders"');
     expect(html).not.toContain('No phone number saved');
     expect(html).not.toContain('Add phone number');
+    expect(html).toContain('WhatsApp number: 98765 43210');
   });
 
-  test('without a phone: same button to wa.me/?text=, a hint and an Add phone number link', () => {
-    const html = render(invoice({ ledger_phone: null, ledger_name: 'Walk-in Ramesh' }));
+  test('new phone added later: uses current ledger phone, not bill snapshot phone', () => {
+    const html = render(invoice({
+      ledger_phone: null,
+      ledger: { phone_number: '99999 88888' } as Invoice['ledger'],
+    }));
+    expect(html).toContain('href="https://wa.me/919999988888?text=');
+    expect(html).toContain('WhatsApp number: 99999 88888');
+    expect(html).not.toContain('No phone number saved');
+  });
+
+  test('changed phone: uses the updated ledger phone, not bill snapshot phone', () => {
+    const html = render(invoice({
+      ledger_phone: '98765 43210',
+      ledger: { phone_number: '91234 56789' } as Invoice['ledger'],
+    }));
+    expect(html).toContain('href="https://wa.me/919123456789?text=');
+    expect(html).toContain('WhatsApp number: 91234 56789');
+    expect(html).not.toContain('No phone number saved');
+  });
+
+  test('cleared phone: same button to wa.me/?text=, a hint and an Add phone number link', () => {
+    const html = render(invoice({
+      ledger_phone: '98765 43210',
+      ledger_name: 'Walk-in Ramesh',
+      ledger: { phone_number: null } as unknown as Invoice['ledger'],
+    }));
     expect(html).toContain('>Remind on WhatsApp<');
     expect(html).toContain('href="https://wa.me/?text=');
     expect(html).toContain('No phone number saved. WhatsApp will ask you to choose the contact.');
     expect(html).toContain('link-button--tap');
+    expect(html).toMatch(/href="\/ledgers\/7"[^>]*>Add phone number</);
+  });
+
+  test('no ledger: same button to wa.me/?text= and no saved phone message', () => {
+    const html = render(invoice({
+      ledger: undefined,
+      ledger_phone: '98765 43210',
+      ledger_name: 'Walk-in Ramesh',
+    }));
+    expect(html).toContain('href="https://wa.me/?text=');
+    expect(html).toContain('No phone number saved. WhatsApp will ask you to choose the contact.');
     expect(html).toMatch(/href="\/ledgers\/7"[^>]*>Add phone number</);
   });
 

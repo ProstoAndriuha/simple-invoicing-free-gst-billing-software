@@ -1,12 +1,24 @@
 import axios, { AxiosRequestConfig, InternalAxiosRequestConfig } from 'axios';
 import { getSessionId } from '../lib/analytics';
 import { postToNative } from '../lib/nativeBridge';
+import { dropStaleCompanyId, getCompanySwitch, getPageCompanyId, waitForCompanySwitch } from '../lib/pageCompany';
 import { SESSION_EXPIRED_REASON, loginPathWithNext } from '../utils/nextPath';
 
 const baseURL = import.meta.env.VITE_API_BASE_URL || '/api';
 
 /** The API root, for the few URLs the browser navigates to rather than fetches. */
 export const apiBaseURL = baseURL;
+
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    /**
+     * Sent while another tab's company switch is unanswered, and without
+     * X-Company-Id: only the switch dialog's own requests, which name no
+     * company's books (the company list, selecting a company).
+     */
+    bypassCompanySwitch?: boolean;
+  }
+}
 
 const api = axios.create({
   baseURL,
@@ -87,9 +99,17 @@ function readSentCompanyId(headers: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
 
-api.interceptors.request.use((config) => {
+api.interceptors.request.use(async (config) => {
+  // Another tab switched company and this tab has not been told what to do yet
+  // (#1313): hold the request until the dialog is answered. Answering reloads
+  // the page, so a held request is normally never sent at all.
+  if (!config.bypassCompanySwitch) {
+    await waitForCompanySwitch();
+  }
   const token = localStorage.getItem('token');
-  const activeCompanyId = localStorage.getItem('active_company_id');
+  // This tab's own company, kept in memory: another tab's switch rewrites
+  // localStorage, and re-reading it here sent this tab's writes to that company.
+  const activeCompanyId = config.bypassCompanySwitch ? null : getPageCompanyId();
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
@@ -128,11 +148,11 @@ api.interceptors.response.use(
     // the user cannot reach. Rather than showing that error, drop the stale
     // id and retry once without it: the server then resolves the user's
     // first accessible company (or the company_required redirect when there
-    // is none), and later requests stop sending the stale id because it is
-    // no longer stored. Only reads are retried: resending a write without
+    // is none), and later requests stop sending the stale id because the tab
+    // has forgotten it. Only reads are retried: resending a write without
     // its company header would apply it to whatever company the server
-    // picks instead. And the stored id is only cleared when it is still the
-    // one that failed, so a newer id (e.g. /auth/me's correction landing
+    // picks instead. And the id is only cleared when it is still the one
+    // that failed, so a newer id (e.g. /auth/me's correction landing
     // while this request was in flight) is never wiped.
     const sentCompanyId = readSentCompanyId(originalRequest?.headers);
     const isStaleCompanyError =
@@ -146,9 +166,14 @@ api.interceptors.response.use(
       sentCompanyId
     ) {
       originalRequest._companyRetry = true;
-      if (localStorage.getItem('active_company_id') === sentCompanyId) {
-        localStorage.removeItem('active_company_id');
+      // While another tab's switch is unanswered, falling back to "whatever
+      // company the server picks" could be that tab's company: leave it to the
+      // dialog, which reloads the page.
+      if (getCompanySwitch()) {
+        await waitForCompanySwitch();
+        return Promise.reject(error);
       }
+      dropStaleCompanyId(sentCompanyId);
       const method = (originalRequest.method || 'get').toLowerCase();
       if (method !== 'get' && method !== 'head') {
         return Promise.reject(error);
@@ -389,6 +414,21 @@ export async function getApiErrorDetails(error: unknown, fallback = 'Something w
 /** Like getApiErrorMessage, but for requests made with responseType: 'blob'. */
 export async function getBlobErrorMessage(error: unknown, fallback = 'Something went wrong') {
   return (await getApiErrorDetails(error, fallback)).message;
+}
+
+/** An Error carrying the decoded message, plus whether the request got no answer at all, and the HTTP status if it did. */
+export type BlobRequestError = Error & { noResponse: boolean; status?: number };
+
+/**
+ * The Error a blob request throws: the server's own message (see getBlobErrorMessage),
+ * and `noResponse` so a caller can tell "no answer" (offline, timeout) from a server error.
+ */
+export async function toBlobRequestError(error: unknown, fallback: string): Promise<BlobRequestError> {
+  const message = await getBlobErrorMessage(error, fallback);
+  return Object.assign(new Error(message), {
+    noResponse: axios.isAxiosError(error) && !error.response,
+    status: axios.isAxiosError(error) ? error.response?.status : undefined,
+  });
 }
 
 export function cleanParams(params: Record<string, unknown>) {
