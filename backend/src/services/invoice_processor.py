@@ -45,7 +45,7 @@ from src.services.line_serials import split_over_lines
 from src.services.serial_service import SerialManager
 from src.core.config import settings
 from src.core.currency import format_currency
-from src.core.validation import gst_rate_warning, stored_gst_rate
+from src.core.validation import gst_rate_warning, is_known_hsn_sac, stored_gst_rate
 from src.core.document_limits import QUANTITY_LIMIT
 from src.services.series import generate_next_number
 from src.services.company_access import company_scope, legacy_default_company
@@ -390,17 +390,85 @@ class InvoiceProcessor:
         return discount
 
     @staticmethod
+    def line_signature(item) -> tuple:
+        """A line's product, quantity, unit price and discount, for matching a line across an edit."""
+        return (
+            item.product_id, Decimal(str(item.quantity)), Decimal(str(item.unit_price)),
+            getattr(item, "discount_type", None) if getattr(item, "discount_value", None) else None,
+            Decimal(str(getattr(item, "discount_value", None) or 0)),
+        )
+
+    @staticmethod
     def legacy_gst_lines(items: list) -> Counter:
         """Keep old product/rate/quantity/price/discount signatures, including duplicate counts."""
-        return Counter(
-            (
-                item.product_id, stored_gst_rate(item.gst_rate),
-                Decimal(str(item.quantity)), Decimal(str(item.unit_price)),
-                getattr(item, "discount_type", None) if getattr(item, "discount_value", None) else None,
-                Decimal(str(getattr(item, "discount_value", None) or 0)),
-            )
-            for item in items
-        )
+        counts: Counter = Counter()
+        for item in items:
+            product_id, *rest = InvoiceProcessor.line_signature(item)
+            counts[(product_id, stored_gst_rate(item.gst_rate), *rest)] += 1
+        return counts
+
+    @staticmethod
+    def keep_billed_rates(payload: InvoiceCreate, saved_items: list) -> InvoiceCreate:
+        """The payload for an edit, with each line that was already on the bill keeping its billed GST rate and HSN/SAC.
+
+        The invoice composer does not send ``gst_rate`` or ``hsn_sac``, so without this
+        an edit prices every line at the product's rate today (#1381). The payload has no
+        line id, so a payload line first takes the saved line at its own position if that has the
+        same product, quantity, unit price and discount, then any other unused saved line with
+        that signature. Lines left over then take the remaining saved
+        lines of their product in the order they were saved, so an edited quantity or
+        price still keeps its line's rate. A line with its own ``gst_rate`` or ``hsn_sac``
+        keeps that. A line with no saved match (a new line, or more lines of a product than
+        before) is left to the product's current values. A saved line with no HSN/SAC, or one
+        that is not on GST's list, leaves it to the product, and so does a sales line whose
+        saved rate is not a GST slab: fixing the product and saving the bill again still
+        corrects them. A purchase keeps the supplier's rate even when it is off-slab.
+        """
+        saved = sorted(saved_items, key=lambda row: row.id or 0)
+        unused = set(range(len(saved)))
+        by_signature: dict[tuple, list[int]] = {}
+        for index, saved_item in enumerate(saved):
+            by_signature.setdefault(InvoiceProcessor.line_signature(saved_item), []).append(index)
+        matched: dict[int, int] = {}
+        for position, line in enumerate(payload.items):
+            if line.unit_price is None or position >= len(saved):
+                continue
+            signature = InvoiceProcessor.line_signature(line)
+            if position in unused and InvoiceProcessor.line_signature(saved[position]) == signature:
+                matched[position] = position
+                unused.discard(position)
+                by_signature[signature].remove(position)
+        for position, line in enumerate(payload.items):
+            if position in matched or line.unit_price is None:
+                continue
+            candidates = by_signature.get(InvoiceProcessor.line_signature(line), [])
+            if candidates:
+                matched[position] = candidates.pop(0)
+                unused.discard(matched[position])
+        for position, line in enumerate(payload.items):
+            if position in matched:
+                continue
+            index = next((i for i in sorted(unused) if saved[i].product_id == line.product_id), None)
+            if index is not None:
+                matched[position] = index
+                unused.discard(index)
+        is_sale = payload.voucher_type == "sales"
+        lines = []
+        for position, line in enumerate(payload.items):
+            if position not in matched:
+                lines.append(line)
+                continue
+            billed = saved[matched[position]]
+            kept = {}
+            if (
+                line.gst_rate is None and billed.gst_rate is not None
+                and not (is_sale and gst_rate_warning(billed.gst_rate))
+            ):
+                kept["gst_rate"] = float(billed.gst_rate)
+            if not line.hsn_sac and billed.hsn_sac and is_known_hsn_sac(billed.hsn_sac):
+                kept["hsn_sac"] = billed.hsn_sac
+            lines.append(line.model_copy(update=kept) if kept else line)
+        return payload.model_copy(update={"items": lines})
 
     def validate_gst_rates(
         self,

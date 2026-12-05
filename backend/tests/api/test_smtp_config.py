@@ -12,6 +12,7 @@ tests/services/test_mail.py.
 from contextlib import contextmanager
 from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app_main import app
@@ -320,3 +321,80 @@ def test_post_test_template_unknown_id_returns_404(client):
         },
     )
     assert response.status_code == 404
+
+
+@pytest.mark.parametrize("operation", ["create", "update"])
+@pytest.mark.parametrize(
+    "field,limit", [("name", 100), ("host", 255), ("username", 255), ("from_name", 255)]
+)
+@pytest.mark.parametrize("invalid", ["empty", "spaces", "whitespace", "too_long"])
+def test_text_validation_rejects_invalid_settings(
+    client, db_session, operation, field, limit, invalid
+):
+    value = {
+        "empty": "",
+        "spaces": "   ",
+        "whitespace": " \t\n ",
+        "too_long": "x" * (limit + 1),
+    }[invalid]
+    if operation == "create":
+        response = client.post("/api/smtp-configs/", json={**_payload(), field: value})
+    else:
+        created = _create_config(client)
+        response = client.put(
+            f"/api/smtp-configs/{created['id']}", json={field: value}
+        )
+
+    assert response.status_code == 422, response.text
+    error = response.json()["detail"][0]
+    assert error["loc"] == ["body", field]
+    if invalid == "too_long":
+        assert error["ctx"]["max_length"] == limit
+    else:
+        assert error["ctx"]["min_length"] == 1
+    if operation == "create":
+        assert db_session.query(SMTPConfig).count() == 0
+    else:
+        stored = _stored_config(db_session, created["id"])
+        assert getattr(stored, field) == created[field]
+
+
+@pytest.mark.parametrize("operation", ["create", "update"])
+def test_text_limits_apply_after_trimming_and_password_is_preserved(
+    client, db_session, operation
+):
+    # Padding must not count against storage limits; a password's spaces are data.
+    expected = {
+        "name": "n" * 100,
+        "host": "h" * 255,
+        "username": "u" * 255,
+        "from_name": "f" * 255,
+    }
+    payload = {key: f" \t{value}\n " for key, value in expected.items()}
+    payload["from_email"] = "  sender@example.com  "
+    payload["password"] = " \tpassword with spaces\n "
+    if operation == "create":
+        response = client.post("/api/smtp-configs/", json={**_payload(), **payload})
+    else:
+        created = _create_config(client)
+        response = client.put(f"/api/smtp-configs/{created['id']}", json=payload)
+
+    assert response.status_code == 200, response.text
+    config = response.json()
+    stored = _stored_config(db_session, config["id"])
+    for field, value in expected.items():
+        assert config[field] == value
+        assert getattr(stored, field) == value
+    assert stored.from_email == "sender@example.com"
+    assert stored.password == payload["password"]
+
+
+def test_update_omitted_and_null_text_fields_keep_saved_values(client, db_session):
+    created = _create_config(client)
+    for payload in ({}, dict.fromkeys(
+        ["name", "host", "username", "from_name", "from_email", "password"]
+    )):
+        response = client.put(f"/api/smtp-configs/{created['id']}", json=payload)
+        assert response.status_code == 200, response.text
+        assert response.json() == created
+        assert _stored_config(db_session, created["id"]).password == "secret-password"

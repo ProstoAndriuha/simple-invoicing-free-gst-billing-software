@@ -34,6 +34,7 @@ A key:
 - works only with the company that was active when you created it
 - acts with the permissions of the admin who created it
 - cannot change a password or switch or create companies
+- cannot manage users, email (SMTP) settings, backups or API keys, which need you signed in
 
 Treat it like a password. Never put it in a public repository or a web page.
 

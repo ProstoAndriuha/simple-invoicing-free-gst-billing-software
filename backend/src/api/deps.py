@@ -123,15 +123,21 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
     return user
 
 
+def is_api_key_request(user: User) -> bool:
+    """Whether this request was authenticated by an `si_` company API key."""
+    return getattr(user, API_KEY_COMPANY_ATTR, None) is not None
+
+
 def get_session_user(current_user: User = Depends(get_current_user)) -> User:
     """The signed-in person, for account-level actions an `si_` key must not take.
 
     A key is pinned to one company inside get_active_company, but a route that
     only asks for the user would otherwise act as the key's creator everywhere:
-    approve an OAuth grant for another of their companies, list or switch
-    companies, create new ones. In shared hosting those need a real session.
+    approve an OAuth grant for another of their companies, switch companies,
+    create new ones, manage users, SMTP or API keys. Those need a real session,
+    in single tenant as much as in shared hosting.
     """
-    if settings.is_shared_hosting and getattr(current_user, API_KEY_COMPANY_ATTR, None) is not None:
+    if is_api_key_request(current_user):
         raise HTTPException(status_code=403, detail="API keys cannot be used for this action")
     return current_user
 
@@ -324,8 +330,11 @@ def require_platform_admin(*roles: UserRole):
     role check each route already had) still decides. Shared hosting: only the
     operators listed in PLATFORM_ADMIN_EMAILS, whatever their role -- a tenant's
     admin administers their company, not the platform.
+
+    Both modes: a signed-in session only. An `si_` key belongs to one company,
+    so it never reaches a surface that spans all of them.
     """
-    def checker(current_user: User = Depends(get_current_user)):
+    def checker(current_user: User = Depends(get_session_user)):
         if settings.is_shared_hosting:
             if not is_platform_admin(current_user):
                 raise HTTPException(status_code=403, detail="Insufficient permissions")

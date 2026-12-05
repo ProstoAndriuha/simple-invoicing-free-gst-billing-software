@@ -1,27 +1,36 @@
 from datetime import datetime
-from typing import Literal
-from pydantic import BaseModel, EmailStr, Field
+from typing import Annotated, Literal
+from pydantic import BaseModel, EmailStr, Field, StringConstraints
+
+
+# Check trimmed metadata against the database limits; passwords stay untouched.
+_SmtpName = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
+]
+_SmtpText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)
+]
 
 
 class SmtpConfigCreate(BaseModel):
-    name: str = Field(min_length=1)
-    host: str = Field(min_length=1)
+    name: _SmtpName
+    host: _SmtpText
     port: int = Field(ge=1, le=65535)
-    username: str = Field(min_length=1)
+    username: _SmtpText
     password: str = Field(min_length=1)
-    from_email: EmailStr
-    from_name: str = Field(min_length=1)
+    from_email: EmailStr = Field(max_length=255)
+    from_name: _SmtpText
     use_starttls: bool = True
 
 
 class SmtpConfigUpdate(BaseModel):
-    name: str | None = None
-    host: str | None = None
+    name: _SmtpName | None = None
+    host: _SmtpText | None = None
     port: int | None = Field(default=None, ge=1, le=65535)
-    username: str | None = None
+    username: _SmtpText | None = None
     password: str | None = None
-    from_email: EmailStr | None = None
-    from_name: str | None = None
+    from_email: EmailStr | None = Field(default=None, max_length=255)
+    from_name: _SmtpText | None = None
     use_starttls: bool | None = None
 
 

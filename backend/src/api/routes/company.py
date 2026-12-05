@@ -260,17 +260,17 @@ def list_companies(
 ):
     query = db.query(CompanyProfile)
     allowed_ids = accessible_company_ids(db, current_user)
+    # An si_ key sees only the company it was issued for, in either mode.
+    pinned_id = getattr(current_user, API_KEY_COMPANY_ATTR, None)
+    if pinned_id is not None:
+        allowed_ids = {pinned_id} if allowed_ids is None else allowed_ids & {pinned_id}
     if allowed_ids is not None:
-        # An si_ key sees only the company it was issued for.
-        pinned_id = getattr(current_user, API_KEY_COMPANY_ATTR, None)
-        if pinned_id is not None:
-            allowed_ids = allowed_ids & {pinned_id}
         query = query.filter(CompanyProfile.id.in_(allowed_ids))
     companies = query.order_by(CompanyProfile.name.asc(), CompanyProfile.id.asc()).all()
     # The company this request names is the active one (#1306), so the sidebar matches
     # "Billing as" and saves even when another device stored a different company. A header
     # id outside the user's list falls back to the stored selection. Nothing is persisted.
-    active_id = current_user.active_company_id
+    active_id = pinned_id if pinned_id is not None else current_user.active_company_id
     if requested_company_id is not None and any(c.id == requested_company_id for c in companies):
         active_id = requested_company_id
     return [

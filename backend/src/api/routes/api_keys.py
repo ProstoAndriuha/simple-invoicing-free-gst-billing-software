@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from src.api.deps import get_active_company, get_current_user, require_company_role
+from src.api.deps import get_active_company, get_current_user, get_session_user, require_company_role
 from src.core.security import decrypt_value, encrypt_value
 from src.db.session import get_db
 from src.models.api_key import ApiKey
@@ -38,6 +38,9 @@ def create_api_key(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_company_role(UserRole.admin)),
     company: CompanyProfile = Depends(get_active_company),
+    # Keys are managed from a signed-in session: a key that could mint keys
+    # would outlive its own revocation.
+    _session: User = Depends(get_session_user),
 ):
     raw_key = _generate_raw_key()
     # key_prefix: "si_" + first 9 chars of hex part, then "..."
@@ -74,6 +77,7 @@ def list_api_keys(
     db: Session = Depends(get_db),
     _: User = Depends(require_company_role(UserRole.admin)),
     company: CompanyProfile = Depends(get_active_company),
+    _session: User = Depends(get_session_user),
 ):
     keys = (
         db.query(ApiKey)
@@ -90,6 +94,7 @@ def delete_api_key(
     db: Session = Depends(get_db),
     _: User = Depends(require_company_role(UserRole.admin)),
     company: CompanyProfile = Depends(get_active_company),
+    _session: User = Depends(get_session_user),
 ):
     api_key = (
         db.query(ApiKey)
