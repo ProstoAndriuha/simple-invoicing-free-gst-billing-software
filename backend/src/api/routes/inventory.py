@@ -43,8 +43,20 @@ def adjust_inventory(
         raise HTTPException(status_code=404, detail="Product not found")
     if not product.maintain_inventory:
         raise HTTPException(status_code=400, detail="Inventory is disabled for this product")
-    if not product.allow_decimal and not _is_whole_number(payload.quantity):
+    sets_target = payload.target_quantity is not None
+    requested = payload.target_quantity if sets_target else payload.quantity
+    if not product.allow_decimal and not _is_whole_number(requested):
         raise HTTPException(status_code=400, detail="Quantity must be a whole number for this product")
+    if sets_target and product.track_serials:
+        # Serial stock moves only with the codes of the units that came in or went
+        # out, so it can't be set to a number.
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"{product.name} is serial-tracked — adjust its stock by the units "
+                "that came in or went out, with their serial numbers"
+            ),
+        )
 
     serials = SerialManager(db)
     codes = SerialManager.normalize_codes(payload.serial_numbers)
@@ -78,7 +90,14 @@ def adjust_inventory(
         inventory = Inventory(company_id=active_company.id, product_id=payload.product_id, quantity=0)
         db.add(inventory)
 
-    new_quantity = Decimal(str(inventory.quantity or 0)) + Decimal(str(payload.quantity))
+    # Worked out from the locked row, so a target set lands on the right number even
+    # when another write got there first, and a repeated one changes nothing.
+    current = Decimal(str(inventory.quantity or 0))
+    if sets_target:
+        new_quantity = Decimal(str(payload.target_quantity))
+    else:
+        new_quantity = current + Decimal(str(payload.quantity))
+    change = new_quantity - current
     if new_quantity < 0:
         raise HTTPException(status_code=400, detail="Inventory cannot be negative")
     if new_quantity >= Decimal(str(QUANTITY_STORAGE_CUTOFF)):
@@ -116,7 +135,8 @@ def adjust_inventory(
         distinct_id_for(current_user),
         {
             "product_id": product.id,
-            "direction": "increase" if payload.quantity > 0 else "decrease",
+            "direction": "increase" if change > 0 else "decrease" if change < 0 else "unchanged",
+            "set_to_target": sets_target,
             "serial_tracked": bool(codes),
             "has_note": bool(payload.note and payload.note.strip()),
         },

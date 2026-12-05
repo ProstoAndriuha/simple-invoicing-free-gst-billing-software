@@ -80,3 +80,31 @@ def test_two_adjustments_both_land(app_db, tenant):
 
     assert [r.status_code for r in responses] == [200, 200], [r.text[:200] for r in responses]
     assert _stock(app_db, product) == before + 7
+
+
+# Issue #1425: a target set works the change out from the row it locked, not from
+# what the client read earlier, so a write that lands meanwhile can't add on top.
+TARGET = 25
+
+
+def test_a_target_set_waits_and_sets_the_number_over_a_concurrent_update(app_db, tenant):
+    product = tenant["product"]
+
+    [response] = _pile_up_behind_a_lock(
+        app_db, LOCK_STOCK, product,
+        [_call("POST", "/api/inventory/adjust", json={"product_id": product, "target_quantity": TARGET})],
+        while_held=_receive_stock_while_held(product),
+    )
+
+    assert response.status_code == 200, response.text
+    assert _stock(app_db, product) == TARGET
+
+
+def test_two_target_sets_at_once_leave_the_stock_at_the_number(app_db, tenant):
+    product = tenant["product"]
+    set_to = lambda: _call("POST", "/api/inventory/adjust", json={"product_id": product, "target_quantity": TARGET})
+
+    responses = _pile_up_behind_a_lock(app_db, LOCK_STOCK, product, [set_to(), set_to()])
+
+    assert [r.status_code for r in responses] == [200, 200], [r.text[:200] for r in responses]
+    assert _stock(app_db, product) == TARGET
