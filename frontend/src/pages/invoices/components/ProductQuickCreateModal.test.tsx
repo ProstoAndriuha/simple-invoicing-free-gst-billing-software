@@ -154,3 +154,12 @@ describe('productFormFromLine, issue 1297', () => {
     expect(productFormFromLine(typed, '', '', false)).toEqual(typed);
   });
 });
+
+describe('ProductQuickCreateModal HSN field (issue 1440)', () => {
+  it('shows no HSN error or skip button before a save is refused, and keeps the hint id', () => {
+    const html = renderOpenModal(false);
+    expect(html).not.toContain('modal-product-hsn-sac-error');
+    expect(html).not.toContain('Save without HSN code');
+    expect(html).toContain('aria-describedby="modal-product-hsn-sac-hint"');
+  });
+});

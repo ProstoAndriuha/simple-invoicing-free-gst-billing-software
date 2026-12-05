@@ -32,6 +32,28 @@ export function errorAfterHsnEdit(error: string): string {
   return error === HSN_ERROR ? '' : error;
 }
 
+/** Said under the HSN/SAC field of the quick-add sheet (#1440), with a way out: save without the code. */
+export const HSN_FIELD_ERROR = "This code isn't 4, 6 or 8 digits. Fix it, or save without it and add it later.";
+export const HSN_SKIP_LABEL = 'Save without HSN code';
+
+/**
+ * The message to show under the HSN/SAC field: only after a save was refused for
+ * it, and only while the code is still wrong. Typing in the field withdraws it.
+ */
+export function shownHsnError(refused: boolean, value: string): string {
+  return refused && hsnProblem(value) ? HSN_FIELD_ERROR : '';
+}
+
+/**
+ * The green note after saving a code of the right length that is not on GST's
+ * list (the server sent a warning), in place of the server's "will reject it".
+ * Empty when there was no warning.
+ */
+export function hsnSavedNote(code: string, serverWarning: string | null | undefined): string {
+  if (!serverWarning) return '';
+  return `Check HSN code ${code.trim()}: it isn't on GST's list. You can fix it in Catalogue before you file GSTR-1.`;
+}
+
 /**
  * The server names a failing field by its column ("Hsn sac: HSN/SAC must be 4, 6
  * or 8 digits"). This form says it in its own words instead.

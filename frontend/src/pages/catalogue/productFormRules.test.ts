@@ -2,6 +2,9 @@ import { describe, expect, test } from 'vitest';
 import {
   GST_SLABS,
   HSN_ERROR,
+  HSN_FIELD_ERROR,
+  hsnSavedNote,
+  shownHsnError,
   countsStockByDefault,
   hsnProblem,
   isGstSlab,
@@ -108,5 +111,25 @@ describe('field messages when a save is tapped with fields missing (issue 1153)'
 
   test('a field that was never refused shows nothing, even while empty', () => {
     expect(shownFieldErrors([], productFieldProblems(base))).toEqual({});
+  });
+});
+
+describe('HSN/SAC refusal in the quick-add sheet (issue 1440)', () => {
+  test('says the spec wording, under the field, only after a refused save', () => {
+    expect(HSN_FIELD_ERROR).toBe("This code isn't 4, 6 or 8 digits. Fix it, or save without it and add it later.");
+    expect(shownHsnError(true, '12')).toBe(HSN_FIELD_ERROR);
+    expect(shownHsnError(false, '12')).toBe('');
+  });
+
+  test('shows nothing for a blank or a 4, 6 or 8 digit code, even after a refusal', () => {
+    for (const code of ['', ' ', '1234', '123456', '12345678']) expect(shownHsnError(true, code)).toBe('');
+  });
+
+  test('words the unknown-code success calmly, and only when the server warned', () => {
+    expect(hsnSavedNote(' 1234 ', "HSN/SAC 1234 is not on GST's list, so the GST portal will reject it in GSTR-1.")).toBe(
+      "Check HSN code 1234: it isn't on GST's list. You can fix it in Catalogue before you file GSTR-1.",
+    );
+    expect(hsnSavedNote('9999', null)).toBe('');
+    expect(hsnSavedNote('9999', undefined)).toBe('');
   });
 });

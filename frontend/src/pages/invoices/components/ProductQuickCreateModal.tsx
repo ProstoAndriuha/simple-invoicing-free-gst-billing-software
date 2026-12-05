@@ -12,7 +12,10 @@ import GstRateSelect from '../../catalogue/GstRateSelect';
 import {
   NO_STOCK_SAVED_NOTE,
   NO_STOCK_WARNING,
+  HSN_SKIP_LABEL,
   hsnProblem,
+  hsnSavedNote,
+  shownHsnError,
   plainProductError,
   productFieldProblems,
   revealFieldError,
@@ -127,6 +130,7 @@ export default function ProductQuickCreateModal({ countsStockByDefault, showSeri
     if (showProductCreateModal) {
       submitGuard.release();
       setSaveFailed(false);
+      setHsnRefused(false);
       setProductForm((form) => productFormOnOpen(form, countsStockByDefault, showSerialAndDecimalOptions));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -144,6 +148,9 @@ export default function ProductQuickCreateModal({ countsStockByDefault, showSeri
   // The fields a save was refused for, and the id to bring into view after that render.
   const [flagged, setFlagged] = useState<ProductFieldKey[]>([]);
   const [reveal, setReveal] = useState<{ id: string } | null>(null);
+  // A save was refused for the HSN/SAC code; cleared as soon as the code is edited (#1440).
+  const [hsnRefused, setHsnRefused] = useState(false);
+  const hsnError = shownHsnError(hsnRefused, productForm.hsn_sac);
   const fieldProblems = productFieldProblems({
     name: productForm.name,
     price: productForm.price,
@@ -177,9 +184,16 @@ export default function ProductQuickCreateModal({ countsStockByDefault, showSeri
     }
   });
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    return save();
+  }
+
+  /* `hsnOverride` is the code to send in place of the typed one: "Save without
+     HSN code" passes '' because the state it just cleared is not read yet. */
+  async function save(hsnOverride?: string) {
     if (submitGuard.busy) return;
+    const hsnCode = hsnOverride ?? productForm.hsn_sac;
     setSaveFailed(false);
 
     const missing = Object.keys(fieldProblems) as ProductFieldKey[];
@@ -191,11 +205,14 @@ export default function ProductQuickCreateModal({ countsStockByDefault, showSeri
     }
     setFlagged([]);
 
-    const hsnError = hsnProblem(productForm.hsn_sac);
-    if (hsnError) {
-      setFeedbackError(hsnError);
+    if (hsnProblem(hsnCode)) {
+      // Said under the HSN field, not as a pop-up the owner has to match to a field.
+      setFeedbackError('');
+      setHsnRefused(true);
+      setReveal({ id: 'modal-product-hsn-sac' });
       return;
     }
+    setHsnRefused(false);
     if (asksOpeningStock && (Number.isNaN(openingQuantity) || openingQuantity < 0)) {
       setFeedbackError('Opening stock cannot be negative.');
       return;
@@ -209,7 +226,7 @@ export default function ProductQuickCreateModal({ countsStockByDefault, showSeri
       const payload = {
         name: productForm.name.trim(),
         sku: productForm.sku.trim().toUpperCase(),
-        hsn_sac: productForm.hsn_sac.trim(),
+        hsn_sac: hsnCode.trim(),
         price: Number(productForm.price),
         gst_rate: Number(productForm.gst_rate),
         unit: productForm.unit.trim() || 'Pieces',
@@ -222,7 +239,7 @@ export default function ProductQuickCreateModal({ countsStockByDefault, showSeri
       const created = await api.post<Product>('/products/', payload);
       setProductForm(createInitialProductForm(countsStockByDefault));
       closeProductCreateModal();
-      const notes = [created.data.hsn_warning, noOpeningStock ? NO_STOCK_SAVED_NOTE : null].filter(Boolean);
+      const notes = [hsnSavedNote(hsnCode, created.data.hsn_warning), noOpeningStock ? NO_STOCK_SAVED_NOTE : null].filter(Boolean);
       setCreatedProduct(created.data);
       setFeedbackSuccess(`Product created and added to the invoice.${notes.length ? ` ${notes.join(' ')}` : ''}`);
       await queryClient.invalidateQueries({ queryKey: invoiceQueryKeys.all });
@@ -306,10 +323,30 @@ export default function ProductQuickCreateModal({ countsStockByDefault, showSeri
               id="modal-product-hsn-sac"
               className="input"
               inputMode="numeric"
-              aria-describedby="modal-product-hsn-sac-hint"
+              aria-describedby={hsnError ? 'modal-product-hsn-sac-error modal-product-hsn-sac-hint' : 'modal-product-hsn-sac-hint'}
+              aria-invalid={hsnError ? true : undefined}
               value={productForm.hsn_sac}
-              onChange={(event) => setProductForm((current) => ({ ...current, hsn_sac: event.target.value }))}
+              onChange={(event) => {
+                setHsnRefused(false);
+                setProductForm((current) => ({ ...current, hsn_sac: event.target.value }));
+              }}
             />
+            {hsnError ? (
+              <>
+                <p className="field-error field-error--block" id="modal-product-hsn-sac-error" role="alert">{hsnError}</p>
+                <button
+                  type="button"
+                  className="button button--ghost hsn-skip-button"
+                  onClick={() => {
+                    setHsnRefused(false);
+                    setProductForm((current) => ({ ...current, hsn_sac: '' }));
+                    void save('');
+                  }}
+                >
+                  {HSN_SKIP_LABEL}
+                </button>
+              </>
+            ) : null}
             <p className="field-hint" id="modal-product-hsn-sac-hint">
               4, 6 or 8 digits, on your supplier's bill. You can add it later.
             </p>

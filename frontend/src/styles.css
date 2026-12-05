@@ -921,6 +921,13 @@ input[type='radio'] {
   .field-error .field-error__fix { display: flex; min-height: 44px; }
 }
 
+/* "Save without HSN code" under the quick-add sheet's HSN error (#1440): a
+   44px target, the width of the field on a phone. */
+.button.hsn-skip-button { min-height: 44px; margin-top: 8px; align-self: flex-start; width: fit-content; }
+@media (max-width: 767px) {
+  .button.hsn-skip-button { display: flex; width: 100%; align-self: stretch; justify-content: center; }
+}
+
 /* An invoice line's messages, as their own row under the line's fields. */
 .line-item__errors {
   grid-column: 1 / -1;
