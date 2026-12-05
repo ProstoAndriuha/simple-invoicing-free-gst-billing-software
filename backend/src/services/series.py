@@ -62,6 +62,62 @@ def gstr1_number_problem(
     return f"This format gives numbers like {sample}. GSTR-1 needs {GSTR1_DOCUMENT_NUMBER_RULE}."
 
 
+# Sales and purchase bills live in one table with one per-company unique number,
+# so a purchase that renders a sales number makes the sales counter skip it.
+_SHARED_NUMBER_TYPES = {"sales": "purchase", "purchase": "sales"}
+
+
+def _number_template(series: InvoiceSeries) -> str:
+    """The shape of this series' numbers with the counter left out.
+
+    Renders a sample number in a fixed year with a one-digit counter, so two
+    formats that print the same way (e.g. prefix INV plus year, or prefix
+    INV-2026 without one) compare equal, and padding is ignored on purpose:
+    a 3-digit and a 4-digit series still meet once the counter passes 999.
+    """
+    sample_fy = FinancialYear(label="2026-27", start_date=date(2026, 4, 1))
+    probe = InvoiceSeries(
+        prefix=series.prefix, suffix=series.suffix or "", include_year=series.include_year,
+        year_format=series.year_format, separator=series.separator, pad_digits=1,
+    )
+    return _format_number(probe, 0, sample_fy, date(2026, 4, 1))
+
+
+def shared_number_conflict(db: Session, series: InvoiceSeries) -> Optional[str]:
+    """Why this sales/purchase series would print the other type's numbers, or None.
+
+    Compares with the other type's series row of the same company and financial
+    year. Existing collisions are not judged here; callers only ask when the
+    format is being changed.
+    """
+    other_type = _SHARED_NUMBER_TYPES.get(series.voucher_type)
+    if other_type is None:
+        return None
+    query = db.query(InvoiceSeries).filter(
+        InvoiceSeries.company_id == series.company_id,
+        InvoiceSeries.voucher_type == other_type,
+        InvoiceSeries.id != series.id,
+    )
+    if series.financial_year_id is None:
+        query = query.filter(InvoiceSeries.financial_year_id.is_(None))
+    else:
+        query = query.filter(InvoiceSeries.financial_year_id == series.financial_year_id)
+    mine = _number_template(series)
+    if not any(_number_template(other) == mine for other in query.all()):
+        return None
+    if series.voucher_type == "purchase":
+        return (
+            "The purchase series can't use the same prefix as sales bills. "
+            "Sales bill numbers must run without gaps. "
+            "Pick a different prefix, for example PUR."
+        )
+    return (
+        "The sales series can't use the same prefix as purchase bills. "
+        "Sales bill numbers must run without gaps. "
+        "Pick a different prefix, for example INV."
+    )
+
+
 # How close the counter gets to a number GSTR-1 refuses before settings says so.
 GSTR1_SERIES_WARN_WITHIN = 100
 

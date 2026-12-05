@@ -498,3 +498,86 @@ def test_month_year_calendar_year_holds_for_non_sales_across_the_rollover(db_ses
         db_session, "quotation", financial_year_id=2, invoice_date=date(2027, 4, 1),
         active_financial_year_id=1, company_id=1,
     ) == "QTN-04-2027-001"
+
+
+# Sales and purchase bills share one number space (#1429).
+def _fmt(**overrides):
+    return {"prefix": "INV", "suffix": "", "include_year": True, "year_format": "YYYY",
+            "separator": "-", "pad_digits": 3, **overrides}
+
+
+@pytest.mark.parametrize(
+    ("changed", "other", "prefix", "message"),
+    [
+        ("purchase", "sales", "inv", "The purchase series can't use the same prefix as sales bills."),
+        ("sales", "purchase", "PINV", "The sales series can't use the same prefix as purchase bills."),
+    ],
+)
+def test_update_refuses_a_format_that_prints_the_other_types_numbers(
+    client, db_session, changed, other, prefix, message
+):
+    _seed_company(db_session, 1, "Company A")
+    _seed_series(db_session, 1, 1, voucher_type=other, prefix=prefix.upper())
+    _seed_series(db_session, 2, 1, voucher_type=changed, prefix="OTHER")
+
+    response = client.put("/api/invoice-series/2", json=_fmt(prefix=prefix))
+
+    assert response.status_code == 400
+    assert response.json()["detail"].startswith(message)
+    db_session.expire_all()
+    assert db_session.get(InvoiceSeries, 2).prefix == "OTHER"
+
+
+def test_update_refuses_formats_that_print_the_same_way(client, db_session):
+    _seed_company(db_session, 1, "Company A")
+    _seed_series(db_session, 1, 1, voucher_type="sales", prefix="INV")
+    _seed_series(db_session, 2, 1, voucher_type="purchase", prefix="PUR")
+
+    # INV-2026-001 is also what prefix "INV-2026" without a year prints, and a
+    # different pad width only differs until the counter passes 999.
+    same_text = client.put("/api/invoice-series/2", json=_fmt(prefix="INV-2026", include_year=False))
+    other_pad = client.put("/api/invoice-series/2", json=_fmt(pad_digits=4))
+
+    assert same_text.status_code == 400
+    assert other_pad.status_code == 400
+
+
+def test_update_accepts_distinct_prefixes_and_other_companies(client, db_session):
+    _seed_company(db_session, 1, "Company A")
+    _seed_company(db_session, 2, "Company B")
+    _seed_series(db_session, 1, 1, voucher_type="sales", prefix="INV")
+    _seed_series(db_session, 2, 1, voucher_type="purchase", prefix="OLD")
+    _seed_series(db_session, 3, 2, voucher_type="sales", prefix="PUR")
+
+    distinct = client.put("/api/invoice-series/2", json=_fmt(prefix="PUR"))
+    suffix = client.put("/api/invoice-series/2", json=_fmt(prefix="INV", suffix="P"))
+    other_year_format = client.put("/api/invoice-series/2", json=_fmt(prefix="INV", year_format="FY"))
+
+    assert distinct.status_code == 200, distinct.text
+    assert suffix.status_code == 200, suffix.text
+    assert other_year_format.status_code == 200, other_year_format.text
+
+
+def test_company_already_colliding_can_still_bill_and_move_the_counter(client, db_session):
+    _seed_company(db_session, 1, "Company A")
+    _seed_series(db_session, 1, 1, voucher_type="sales", prefix="INV")
+    _seed_series(db_session, 2, 1, voucher_type="purchase", prefix="INV")
+    product = client.post("/api/products/", json={
+        "sku": "COLLIDE", "name": "Service", "price": 1, "gst_rate": 0, "maintain_inventory": False,
+    }).json()
+    ledger = client.post("/api/ledgers/", json={
+        "name": "Customer", "address": "1 Market St", "phone_number": "1234567890",
+    }).json()
+
+    numbers = []
+    for voucher_type in ("sales", "purchase", "purchase", "sales"):
+        created = client.post("/api/invoices/", json={
+            "voucher_type": voucher_type, "ledger_id": ledger["id"],
+            "items": [{"product_id": product["id"], "quantity": 1, "unit_price": 1, "gst_rate": 0}],
+        })
+        assert created.status_code == 200, created.text
+        numbers.append(created.json()["invoice_number"])
+    assert len(set(numbers)) == 4
+
+    moved = client.put("/api/invoice-series/2", json={**_fmt(), "next_sequence": 50})
+    assert moved.status_code == 200, moved.text

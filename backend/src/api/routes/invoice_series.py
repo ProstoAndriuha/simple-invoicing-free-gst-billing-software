@@ -10,7 +10,7 @@ from src.models.invoice_series import InvoiceSeries
 from src.models.user import User, UserRole
 from src.schemas.invoice_series import InvoiceSeriesOut, InvoiceSeriesUpdate
 from src.services.financial_year import get_active_fy
-from src.services.series import gstr1_number_problem, gstr1_series_warning
+from src.services.series import gstr1_number_problem, gstr1_series_warning, shared_number_conflict
 from src.api.deps import get_active_company
 
 router = APIRouter()
@@ -115,6 +115,16 @@ def update_invoice_series(
         if problem:
             db.rollback()
             raise HTTPException(status_code=400, detail=problem)
+
+    # Sales and purchase bills share one number space. A format that prints the
+    # other type's numbers makes the sales counter skip, so refuse it. Only a
+    # format change is judged: a company already in this state can still move
+    # its counter, and billing is never blocked.
+    if format_of(series) != format_before:
+        conflict = shared_number_conflict(db, series)
+        if conflict:
+            db.rollback()
+            raise HTTPException(status_code=400, detail=conflict)
 
     db.commit()
     db.refresh(series)
