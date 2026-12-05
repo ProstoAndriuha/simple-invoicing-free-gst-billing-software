@@ -32,7 +32,7 @@ Everyone, including staff, can create, edit and cancel invoices.
    | **Quotation**, **Proforma invoice** | [An offer](./quotations) | No change | `QT-…`, `PI-…` |
    | **Payment**, **Receipt** | [Money in or out](./cash-bank) | No change | `PAY-…` |
 
-2. Choose the **Customer** (it says **Supplier** for purchases and payments). Type to search. If they are not there yet, type the name and choose **+ Add new customer "..."** to add them on the spot. Nothing is selected when the page loads. If you click **Create invoice** with nobody chosen, it shows "Choose a customer, or type a new name".
+2. Choose the **Customer** (it says **Supplier** for purchases and payments). Type to search. If they are not there yet, type the name and choose **+ Add new customer "..."** (**+ Add new supplier "..."** on purchases) to add them on the spot. Nothing is selected when the page loads. If you click **Create invoice** with nobody chosen, it shows "Choose a customer, or type a new name".
 3. Check the **Place of supply** (sales only). See [below](#how-gst-is-split).
 4. Check the **Invoice date**. It defaults to today.
 5. Add your products. For each line, choose the product and enter **Qty**. The price and tax come from the product.
@@ -68,7 +68,7 @@ Click **More options** to see these extra fields. The app remembers whether it i
 | **Shipping address same as billing address** | Untick to choose a saved address or enter a new one, which is saved to the ledger. |
 | **Apply round off** | Rounds the final total to the nearest rupee. |
 | **Price already includes GST** | The price you type already has the tax in it. See [Line options](#line-options). |
-| **Repeat this bill every month** | Sales only. Makes the same bill again each month. |
+| **Repeat this bill every month** | Sales only. Each month the bill shows under **Bills due to repeat** in the [Invoice Feed](./invoice-feed). You check it and click **Create**. Nothing is made on its own. |
 | **Update stock** | Add stock without leaving the invoice. |
 
 ::: tip
