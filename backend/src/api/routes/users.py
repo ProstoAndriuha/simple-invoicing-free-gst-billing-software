@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -20,8 +21,18 @@ def create_user(
     db: Session = Depends(get_db),
     _: User = Depends(require_platform_admin(UserRole.admin)),
 ):
+    normalized_email = str(payload.email).strip().lower()
+    existing = (
+        db.query(User)
+        .filter(func.lower(User.email) == normalized_email)
+        .first()
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=409, detail="User with this email already exists."
+        )
     user = User(
-        email=payload.email,
+        email=normalized_email,
         full_name=payload.full_name,
         hashed_password=get_password_hash(payload.password),
         role=payload.role,
