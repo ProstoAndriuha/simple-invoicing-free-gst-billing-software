@@ -901,6 +901,10 @@ input[type='radio'] {
   overflow-wrap: anywhere;
 }
 
+.error-text {
+  color: var(--danger);
+}
+
 .field-error--block {
   display: block;
   margin-top: 4px;
