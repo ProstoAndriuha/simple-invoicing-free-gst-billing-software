@@ -20,6 +20,7 @@ import PlaceOfSupplyField from './PlaceOfSupplyField';
 import { invoiceDraftSnapshot } from '../utils/invoiceDraft';
 import ProductCombobox from './ProductCombobox';
 import LedgerCombobox from './LedgerCombobox';
+import { withLedger } from '../utils/typedLedgerMatch';
 import { readStockShortage, type StockShortage } from '../features/invoices/stockShortage';
 import SerialChips from '../pages/invoices/components/SerialChips';
 import TcsFields from '../pages/invoices/components/TcsFields';
@@ -49,6 +50,8 @@ function createItem(id: number, productId = '', unitPrice = ''): ModalInvoiceFor
 type CreateInvoiceModalProps = {
   /** Pre-selected ledger ID (used when opened from ledger view) */
   preselectedLedgerId?: number;
+  /** The pre-selected ledger itself: the list loads only 500, and this one may be past them (#1351). */
+  preselectedLedger?: Ledger | null;
   /** Pre-selected voucher type */
   preselectedVoucherType?: 'sales' | 'purchase';
   onClose: () => void;
@@ -59,6 +62,7 @@ type CreateInvoiceModalProps = {
 
 export default function CreateInvoiceModal({
   preselectedLedgerId,
+  preselectedLedger,
   preselectedVoucherType,
   onClose,
   onCreated,
@@ -104,7 +108,8 @@ export default function CreateInvoiceModal({
         ]);
         if (cancelled) return;
         setProducts(productsRes.data.items);
-        setLedgers(ledgersRes.data.items);
+        /* The customer this window opened for may be past the first 500: keep it so its GSTIN sets the place of supply (#1351). */
+        setLedgers(withLedger(ledgersRes.data.items, preselectedLedger));
         setCurrencyCode(companyRes.data.currency_code || 'INR');
         setCompanyGst(companyRes.data.gst || null);
         setEnableTcs(companyRes.data.enable_tcs === true);
@@ -360,7 +365,7 @@ export default function CreateInvoiceModal({
                     value={selectedLedgerId}
                     onChange={(ledgerId, ledger) => {
                       /* A customer found by search is not in the loaded 500: keep it so its GSTIN sets the place of supply (#1351). */
-                      if (ledger) setLedgers((current) => (current.some((entry) => entry.id === ledger.id) ? current : [...current, ledger]));
+                      setLedgers((current) => withLedger(current, ledger));
                       setSelectedLedgerId(ledgerId);
                     }}
                     required

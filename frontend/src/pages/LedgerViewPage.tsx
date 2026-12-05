@@ -1317,6 +1317,7 @@ export default function LedgerViewPage() {
       {showInvoiceModal ? (
         <CreateInvoiceModal
           preselectedLedgerId={ledgerId}
+          preselectedLedger={ledger}
           onClose={() => setShowInvoiceModal(false)}
           onCreated={(msg, warningMsg, createdInvoice) => {
             setShowInvoiceModal(false);

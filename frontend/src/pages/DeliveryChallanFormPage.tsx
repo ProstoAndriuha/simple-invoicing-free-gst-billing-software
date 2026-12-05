@@ -41,6 +41,7 @@ import {
 import { toIsoDate } from '../utils/dateRanges';
 import formatCurrency from '../utils/formatting';
 import { resolvePlaceOfSupply, type PlaceOfSupplyChoice } from '../utils/gstStates';
+import { withLedger } from '../utils/typedLedgerMatch';
 import { autoPickedPrice, priceAfterUnpick } from './invoices/typedItem';
 import type { DeliveryChallanPurpose, Ledger } from '../types/api';
 
@@ -78,9 +79,7 @@ export default function DeliveryChallanFormPage() {
   const [searchedLedgers, setSearchedLedgers] = useState<Ledger[]>([]);
   const loadedLedgers = ledgersQuery.data;
   const ledgers = useMemo(() => {
-    const loaded = loadedLedgers ?? [];
-    const extra = searchedLedgers.filter((found) => !loaded.some((entry) => entry.id === found.id));
-    return extra.length === 0 ? loaded : [...loaded, ...extra];
+    return searchedLedgers.reduce<Ledger[]>((list, found) => withLedger(list, found), loadedLedgers ?? []);
   }, [loadedLedgers, searchedLedgers]);
   const company = companyQuery.data;
   const addresses = addressesQuery.data ?? [];
@@ -230,7 +229,7 @@ export default function DeliveryChallanFormPage() {
                     ledgers={ledgers}
                     value={form.ledgerId}
                     onChange={(ledgerId, ledger) => {
-                      if (ledger) setSearchedLedgers((current) => (current.some((entry) => entry.id === ledger.id) ? current : [...current, ledger]));
+                      setSearchedLedgers((current) => withLedger(current, ledger));
                       patch({ ledgerId, shippingSelection: '', newShippingLabel: '', newShippingAddress: '' });
                     }}
                     onUnpick={() => patch({ ledgerId: '' })}

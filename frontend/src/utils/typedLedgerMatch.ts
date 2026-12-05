@@ -168,6 +168,16 @@ export function keepPickedLedger<L extends MatchableLedger>(loaded: readonly L[]
   return picked ? [...loaded, picked] : [...loaded];
 }
 
+/**
+ * The list with `ledger` in it: the same list when it is already there (by id), else the list
+ * and the ledger at the end. For a customer the page holds but did not load (it loads only
+ * the first 500), so its GSTIN still sets the place of supply (#1351).
+ */
+export function withLedger<L extends { id: number }>(list: readonly L[], ledger: L | null | undefined): L[] {
+  if (!ledger || list.some((entry) => entry.id === ledger.id)) return list as L[];
+  return [...list, ledger];
+}
+
 function normalised(text: string): string {
   return text.trim().replace(/\s+/g, ' ').toLowerCase();
 }
