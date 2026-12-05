@@ -4,7 +4,7 @@ description: "Create GST tax invoices and purchase bills: line items, HSN codes,
 head:
   - - script
     - type: application/ld+json
-    - '{"@context":"https://schema.org","@type":"VideoObject","name":"GST Bill Kaise Banaye Mobile Se | Free App | Simple Invoicing","description":"A short Hinglish video: how to make a GST bill on your phone with Simple Invoicing, which is free.","thumbnailUrl":["https://i.ytimg.com/vi/CDGfDDhCpzQ/hqdefault.jpg"],"uploadDate":"2026-12-02","embedUrl":"https://www.youtube-nocookie.com/embed/CDGfDDhCpzQ","contentUrl":"https://youtu.be/CDGfDDhCpzQ"}'
+    - '{"@context":"https://schema.org","@type":"VideoObject","name":"GST Bill Kaise Banaye Mobile Se | Free App | Simple Invoicing","description":"A short Hinglish video: how to make a GST bill on your phone with Simple Invoicing, which is free.","thumbnailUrl":["https://i.ytimg.com/vi/CDGfDDhCpzQ/hqdefault.jpg"],"uploadDate":"2026-12-02T13:24:34-08:00","duration":"PT2M32S","embedUrl":"https://www.youtube-nocookie.com/embed/CDGfDDhCpzQ","contentUrl":"https://youtu.be/CDGfDDhCpzQ"}'
 ---
 
 # Invoices
@@ -32,7 +32,7 @@ Everyone, including staff, can create, edit and cancel invoices.
    | **Quotation**, **Proforma invoice** | [An offer](./quotations) | No change | `QT-…`, `PI-…` |
    | **Payment**, **Receipt** | [Money in or out](./cash-bank) | No change | `PAY-…` |
 
-2. Choose the **Ledger**. Type to search, or click **New ledger** to add one on the spot. Nothing is selected when the page loads, and **Create invoice** stays disabled until you choose one.
+2. Choose the **Customer** (it says **Supplier** for purchases and payments). Type to search. If they are not there yet, type the name and choose **+ Add new customer "..."** to add them on the spot. Nothing is selected when the page loads. If you click **Create invoice** with nobody chosen, it shows "Choose a customer, or type a new name".
 3. Check the **Place of supply** (sales only). See [below](#how-gst-is-split).
 4. Check the **Invoice date**. It defaults to today.
 5. Add your products. For each line, choose the product and enter **Qty**. The price and tax come from the product.
@@ -45,21 +45,20 @@ If you do not have enough stock, the sale is refused with a message such as "Onl
 ### Line options
 
 - **Price**: leave blank to use the product's price, or type another for this invoice.
-- **Discount**: choose **%** or **Flat**, then enter a value. The discount is ignored unless one of them is selected.
-- **Description (optional)**: extra detail for this line.
+- **+ Discount or note**: opens **Discount** and **Description (optional)** for that line. For **Discount**, choose **%** or **Flat**, then enter a value. The discount is ignored unless one of them is selected. **Description (optional)** is extra detail for this line.
 - **Add line item** adds another line, and the bin icon removes one.
 
-The **Price already includes GST** checkbox means the price you type already has the tax in it, and the app works backwards to the taxable value. The line under the checkbox shows the split for your first item, for example "Price ₹1,180.00 with 18% GST = ₹1,000.00 taxable value + ₹180.00 GST".
+The **Price already includes GST** checkbox is under [**More options**](#more-options). It means the price you type already has the tax in it, and the app works backwards to the taxable value. The line under the checkbox shows the split for your first item, for example "Price ₹1,180.00 with 18% GST = ₹1,000.00 taxable value + ₹180.00 GST".
 
 The GST rate and HSN come from the product and cannot be changed on the line. To change them, edit the product.
 
 If the product does not exist yet, type its name in the line's item box and choose **+ Add new item "..."**, the last row of the list. It is there even when other items match, so you can add "Atta 10kg" next to "Atta 5kg". The new item is added to that line. The customer box works the same way: **+ Add new customer "..."**.
 
-**New product** and **Update stock** above the lines let you fix things without leaving the invoice.
+To add stock without leaving the invoice, click **Update stock** under **More options**.
 
 ## More options
 
-Tick **More options** to see these extra fields. The app remembers whether it is open.
+Click **More options** to see these extra fields. The app remembers whether it is open.
 
 | Option | Notes |
 |---|---|
@@ -68,6 +67,9 @@ Tick **More options** to see these extra fields. The app remembers whether it is
 | **Reference Notes** | A PO number or customer reference. |
 | **Shipping address same as billing address** | Untick to choose a saved address or enter a new one, which is saved to the ledger. |
 | **Apply round off** | Rounds the final total to the nearest rupee. |
+| **Price already includes GST** | The price you type already has the tax in it. See [Line options](#line-options). |
+| **Repeat this bill every month** | Sales only. Makes the same bill again each month. |
+| **Update stock** | Add stock without leaving the invoice. |
 
 ::: tip
 An unpaid bill due on its invoice date shows as overdue from the next day. If you give credit, use **Set days from invoice date**, for example 30 days.
@@ -117,7 +119,7 @@ The bill discount is not under **More options**. In the totals under the items, 
 
 ## Record a purchase
 
-Choose **Purchase** as the voucher type and your supplier as the ledger. Enter what you paid as the price. Under **More options**, add the **Supplier Invoice #**. Saving adds the stock.
+Choose **Purchase** as the voucher type and pick your supplier in the **Supplier** field. Enter what you paid as the price. Under **More options**, add the **Supplier Invoice #**. Saving adds the stock.
 
 PDFs print as **Tax Invoice** when the customer has a GSTIN, **Sales Invoice** when they do not, and **Purchase Invoice** for purchases.
 
@@ -151,4 +153,4 @@ On a ledger's page, open the arrow on **Record Receipt / Payment** and choose **
 
 ## Keyboard use
 
-Tab moves through the fields. In the Ledger and Product boxes, type to filter, use the arrow keys to move, Enter to pick and Esc to close. **Alt+S** jumps to the scan box when you have [serial-tracked products](../catalogue/serials).
+Tab moves through the fields. In the Customer and item boxes, type to filter, use the arrow keys to move, Enter to pick and Esc to close. **Alt+S** jumps to the scan box when you have [serial-tracked products](../catalogue/serials).

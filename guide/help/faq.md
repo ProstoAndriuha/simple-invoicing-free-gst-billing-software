@@ -34,7 +34,7 @@ Check the [Place of supply](../sales/invoices#how-gst-is-split). An unregistered
 You have less stock than the invoice needs. Click **Add stock for** *your product* below the message, which keeps the invoice filled in. Or record the purchase or [adjust the stock](../catalogue/products#adjust-stock).
 
 **An invoice shows as overdue the day after I made it.**
-It has no credit period, because it is **Due on the invoice date**. [Edit it](../sales/invoices#edit-pencil) and set the days under **Advanced options**.
+It has no credit period, because it is **Due on the invoice date**. [Edit it](../sales/invoices#edit-pencil) and set the days under **More options**.
 
 **I cannot find an invoice.**
 The [Invoice Feed](../sales/invoice-feed) only shows the active financial year and leaves out cancelled invoices. Under **Filters**, tick **Search all FY** and **Show cancelled**.
