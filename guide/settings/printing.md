@@ -56,9 +56,9 @@ With **Modern** or **Classic**, you can make one part of every bill stand out. U
 - **Item description**: bold, italic and underline, a colour (Black, Grey, Design colour, Red, Green or Blue), and a size: **Same as item name** or **Smaller**.
 - **Item name**: bold, italic, and the same 4 colours as the serial numbers.
 
-The small preview under the serial numbers shows the result as you tap. **Design colour** is your Modern accent colour; Classic prints in black and white, so it has no design colour. Every colour stays readable on a black-and-white printer. **Reset to the design's look** puts the three parts back to how the design prints them.
+The small preview under the serial numbers shows the result as you tap. **Design colour** is your Modern accent colour; Classic prints in black and white, so it has no design colour. With **Modern**, any highlight colour that looks the same as your chosen accent colour is hidden (Blue with the Blue accent, Green with the Green accent, or Design colour with the Black accent). Every colour stays readable on a black-and-white printer. **Reset to the design's look** puts the three parts back to how the design prints them.
 
-Under **Font for the whole bill**, pick **Clean (Noto Sans)**, the default, or **Classic (Noto Serif)**. Both print ₹ and Hindi.
+Under **Font for the whole bill**, pick **Clean (Noto Sans)**, the default, or **Traditional (Noto Serif)**. Both print ₹ and Hindi.
 
 These choices apply to every bill of this business, old bills included, when you save the invoice design. The text you type in a description stays plain text. Standard keeps today's text and font.
 
