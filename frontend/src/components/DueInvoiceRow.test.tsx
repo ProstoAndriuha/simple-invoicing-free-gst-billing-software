@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, test, vi } from 'vitest';
@@ -126,5 +128,10 @@ describe('DueInvoiceRow', () => {
     const html = render(invoice({ due_in_days: 3, due_date: '2026-12-01' }));
     expect(html).toContain('Due in 3 days');
     expect(html).not.toContain('overdue-badge');
+  });
+
+  test('stacks Dues rows up to 1000px in styles.css so tablet buttons do not cover customer names', () => {
+    const css = readFileSync(resolve(__dirname, '../styles.css'), 'utf8');
+    expect(css).toMatch(/@media \(max-width: 1000px\) \{\s*\.invoice-row--dues,\s*\.invoice-row--dues:has\(> \.invoice-row__actions\) \{\s*grid-template-columns: 1fr;/);
   });
 });
