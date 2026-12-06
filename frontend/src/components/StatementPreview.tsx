@@ -44,7 +44,6 @@ export default function StatementPreview({ ledger, statement, company, currencyC
   const preview = usePdfPreview({
     path: `/ledgers/${ledger.id}/statement/pdf`,
     params: { from_date: statement.from_date, to_date: statement.to_date, paper: requestPaper },
-    errorMessage: 'Unable to load statement PDF preview',
     onError,
   });
 

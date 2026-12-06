@@ -26,7 +26,6 @@ export default function InvoiceDesignPreview({ choice, onClose, onSuccess, onErr
   const preview = usePdfPreview({
     path: INVOICE_DESIGN_PREVIEW_PATH,
     params,
-    errorMessage: 'Unable to load the sample bill preview',
     onError,
   });
 
