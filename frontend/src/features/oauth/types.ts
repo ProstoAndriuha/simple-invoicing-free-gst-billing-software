@@ -32,6 +32,7 @@ export type OAuthAuthorizationRequest = {
   client_name: string;
   client_uri_host?: string | null;
   redirect_uri_host: string;
+  default_company_id?: number | null;
   scopes: OAuthScopeRequest[];
   companies: OAuthConsentCompany[];
 };

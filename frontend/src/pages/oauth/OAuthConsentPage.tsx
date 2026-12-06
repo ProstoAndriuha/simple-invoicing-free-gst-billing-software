@@ -85,18 +85,28 @@ export default function OAuthConsentPage() {
 
   const request = requestQuery.data ?? null;
   const companies = useMemo(() => request?.companies ?? [], [request]);
+  const openCompanyId = useMemo(
+    () =>
+      request?.default_company_id != null &&
+      companies.some((company) => company.id === request.default_company_id)
+        ? request.default_company_id
+        : null,
+    [companies, request],
+  );
+  const fallbackCompanyId = companies.length > 0 ? String(openCompanyId ?? companies[0].id) : '';
+  const effectiveCompanyId = companyId !== '' ? companyId : fallbackCompanyId;
 
   // Pre-select as soon as there is something to select. A single company still
   // renders the picker, read-only, so the binding is never invisible.
   useEffect(() => {
-    if (companyId === '' && companies.length > 0) {
-      setCompanyId(String(companies[0].id));
+    if (companyId === '' && fallbackCompanyId !== '') {
+      setCompanyId(fallbackCompanyId);
     }
-  }, [companies, companyId]);
+  }, [companyId, fallbackCompanyId]);
 
   const decision = useMutation({
     mutationFn: (approve: boolean) =>
-      submitAuthorizationDecision({ requestId, approve, companyId: Number(companyId) }),
+      submitAuthorizationDecision({ requestId, approve, companyId: Number(effectiveCompanyId) }),
     onSuccess: (data) => {
       if (!isAssignableRedirect(data.redirect_to)) {
         setDecisionError('The application sent back an address this browser will not open. Nothing was shared.');
@@ -169,7 +179,11 @@ export default function OAuthConsentPage() {
   }
 
   const busy = decision.isPending || leaving;
-  const canDecide = companyId !== '' && !busy;
+  const canDecide = effectiveCompanyId !== '' && !busy;
+  const selectedCompany = companies.find((company) => String(company.id) === effectiveCompanyId) ?? companies[0] ?? null;
+  const selectedCompanyName = selectedCompany ? (selectedCompany.name || `Company #${selectedCompany.id}`) : null;
+  const clientName = request.client_name || 'An application';
+  const pickedOtherCompany = openCompanyId !== null && effectiveCompanyId !== '' && Number(effectiveCompanyId) !== openCompanyId;
 
   return (
     <ConsentShell>
@@ -177,11 +191,36 @@ export default function OAuthConsentPage() {
         <div>
           <p className="eyebrow">Authorization request</p>
           <h1 className="page-title" style={{ marginBottom: '8px' }}>
-            {request.client_name || 'An application'} wants access to your account
+            {selectedCompanyName
+              ? `Allow ${clientName} to use ${selectedCompanyName}'s books?`
+              : `${clientName} wants access to your account`}
           </h1>
           <p className="section-copy">
             Approving sends this application a key to your Simple Invoicing data. You can revoke it at any
             time from Settings → Connected apps.
+          </p>
+        </div>
+
+        <div className={`field field--full oauth-consent__company${pickedOtherCompany ? ' oauth-consent__company--other' : ''}`}>
+          <label htmlFor="oauth-company">Company</label>
+          <select
+            id="oauth-company"
+            className="select"
+            value={effectiveCompanyId}
+            onChange={(event) => setCompanyId(event.target.value)}
+            disabled={busy || companies.length === 0}
+          >
+            {companies.length === 0 ? <option value="">No companies available</option> : null}
+            {companies.map((company) => (
+              <option key={company.id} value={company.id}>
+                {company.name || `Company #${company.id}`}
+              </option>
+            ))}
+          </select>
+          <p className="muted-text" style={{ marginTop: '6px' }}>
+            {pickedOtherCompany
+              ? 'This is not the company you have open now. The connection works for this company only.'
+              : 'This is the company you have open now. You can pick another one. The connection works for this company only.'}
           </p>
         </div>
 
@@ -224,27 +263,6 @@ export default function OAuthConsentPage() {
               ))
             )}
           </ul>
-        </div>
-
-        <div className="field field--full">
-          <label htmlFor="oauth-company">Company this access is limited to</label>
-          <select
-            id="oauth-company"
-            className="select"
-            value={companyId}
-            onChange={(event) => setCompanyId(event.target.value)}
-            disabled={busy || companies.length === 0}
-          >
-            {companies.length === 0 ? <option value="">No companies available</option> : null}
-            {companies.map((company) => (
-              <option key={company.id} value={company.id}>
-                {company.name || `Company #${company.id}`}
-              </option>
-            ))}
-          </select>
-          <p className="muted-text" style={{ marginTop: '6px' }}>
-            The connection is bound to this company only, and cannot reach the others later.
-          </p>
         </div>
 
         {companies.length === 0 ? (
