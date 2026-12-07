@@ -6826,7 +6826,8 @@ a.invoice-row {
    states that need to read differently are overridden. */
 .status-chip--pending,
 .status-chip--paused,
-.status-chip--draft {
+.status-chip--draft,
+.status-chip--attention {
   background: rgb(var(--rgb-warning) / 0.12);
   color: var(--warning);
 }
@@ -11398,6 +11399,47 @@ a.ledger-chip:focus-visible {
 
 .sales-person-card--total {
   border-style: dashed;
+}
+
+.gstr1-validation-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.gstr1-issue-card__message {
+  margin: 4px 0 0;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.gstr1-no-gstin-box {
+  margin-top: 12px;
+}
+
+.gstr1-no-gstin-box__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gstr1-no-gstin-box__copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.gstr1-no-gstin-box__bills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
 }
 
 .sales-person-card__top,

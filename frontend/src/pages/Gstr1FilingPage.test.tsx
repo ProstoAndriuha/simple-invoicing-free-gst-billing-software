@@ -74,6 +74,61 @@ describe('Gstr1FilingPage', () => {
       expect(html).toContain('<table');
       expect(html).not.toContain('form-error');
     });
+
+    it('sorts errors ahead of warnings, shows count chips, and uses amber warning chips', () => {
+      const b2csWarning: Gstr1ValidationError = {
+        invoice_number: '',
+        field: 'B2CS',
+        message: 'State 27 row is negative.',
+        severity: 'warning',
+      };
+      const hsnWarning: Gstr1ValidationError = {
+        invoice_number: '',
+        field: 'HSN summary',
+        message: 'HSN 8471 row is negative.',
+        severity: 'warning',
+      };
+      const html = render([b2csWarning, invoiceIssue, hsnWarning]);
+      expect(html).toContain('status-chip status-chip--error">1 error to fix<');
+      expect(html).toContain('status-chip status-chip--attention">2 warnings to check<');
+      expect(html).not.toContain('max-height:480');
+      expect(html).not.toContain('invoice-type-badge--sales');
+      const errPos = html.indexOf('INV-7');
+      const b2csPos = html.indexOf('State 27 row is negative.');
+      const hsnPos = html.indexOf('HSN 8471 row is negative.');
+      expect(errPos).toBeGreaterThan(0);
+      expect(errPos).toBeLessThan(b2csPos);
+      expect(b2csPos).toBeLessThan(hsnPos);
+    });
+
+    it('groups no-GSTIN warning rows into one collapsible box and keeps bad-GSTIN errors in the table', () => {
+      const noGstin = (n: number): Gstr1ValidationError => ({
+        invoice_number: `INV-${n}`,
+        field: 'GSTIN',
+        message: 'Customer has no GSTIN (will be filed as B2C)',
+        severity: 'warning',
+      });
+      const badGstin: Gstr1ValidationError = {
+        invoice_number: 'INV-BAD',
+        field: 'GSTIN',
+        message: 'Customer GSTIN is invalid.',
+        severity: 'error',
+      };
+      const html = render([noGstin(1), noGstin(2), badGstin]);
+      expect(html).toContain('2 bills have no customer GSTIN.');
+      expect(html).toContain('They are filed as B2C sales. That is fine for walk-in customers.');
+      expect(html).toContain('aria-expanded="false"');
+      expect(html).toContain('Show bills');
+      expect(html).toContain('INV-BAD');
+      expect(html).not.toContain('INV-1');
+      expect(html).not.toContain('INV-2');
+
+      const singleOnly = render([noGstin(1)]);
+      expect(singleOnly).toContain('No problems to fix.');
+      expect(singleOnly).toContain('1 bill has no customer GSTIN.');
+      expect(singleOnly).not.toContain('<table');
+      expect(singleOnly).not.toContain('No issues found');
+    });
   });
 
   describe('company GSTIN callout for the exports', () => {

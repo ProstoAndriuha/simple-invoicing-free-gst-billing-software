@@ -4,6 +4,7 @@ import api, { getApiErrorDetails, getApiErrorMessage } from '../api/client';
 import StatusToasts from '../components/StatusToasts';
 import PaperSizePicker from '../components/PaperSizePicker';
 import { usePaperChoice } from '../hooks/usePaperChoice';
+import useMediaQuery, { NARROW_QUERY } from '../hooks/useMediaQuery';
 import ScopeBar, { Metric } from '../components/ScopeBar';
 import DateRangePresets from '../components/DateRangePresets';
 import Gstr1HsnSummary from '../components/Gstr1HsnSummary';
@@ -388,34 +389,79 @@ export function CompanyGstinCallout({ message }: { message: string }) {
   );
 }
 
+export function partitionGstr1Issues(errors: Gstr1ValidationError[]) {
+  const companyIssue = errors.find((issue) => issue.field === 'Company GSTIN' && !issue.invoice_number);
+  const rest = errors.filter((issue) => issue !== companyIssue);
+  const noGstinIssues: Gstr1ValidationError[] = [];
+  const errorProblems: Gstr1ValidationError[] = [];
+  const warningProblems: Gstr1ValidationError[] = [];
+
+  for (const issue of rest) {
+    if (issue.severity === 'warning' && issue.field === 'GSTIN') {
+      noGstinIssues.push(issue);
+    } else if (issue.severity === 'error') {
+      errorProblems.push(issue);
+    } else {
+      warningProblems.push(issue);
+    }
+  }
+
+  return {
+    companyIssue,
+    problems: [...errorProblems, ...warningProblems],
+    errorCount: errorProblems.length,
+    warningCount: warningProblems.length,
+    noGstinIssues,
+  };
+}
+
+function SeverityChip({ severity }: { severity: Gstr1ValidationError['severity'] }) {
+  const isError = severity === 'error';
+  return (
+    <span className={`status-chip ${isError ? 'status-chip--error' : 'status-chip--attention'}`}>
+      {isError ? 'Error' : 'Warning'}
+    </span>
+  );
+}
+
 /** The issues a validation pass found. A missing or invalid company GSTIN is
  *  about no one invoice, and the user fixes it in company settings, so it
  *  shows above the table with a link there (#1103) instead of as a table row
  *  whose "Settings" is plain text and, on a phone, cut off. */
 export function Gstr1ValidationIssues({ errors }: { errors: Gstr1ValidationError[] }) {
-  const companyIssue = errors.find((issue) => issue.field === 'Company GSTIN' && !issue.invoice_number);
-  const invoiceIssues = errors.filter((issue) => issue !== companyIssue);
+  const narrow = useMediaQuery(NARROW_QUERY);
+  const [showNoGstinBills, setShowNoGstinBills] = useState(false);
+  const { companyIssue, problems, errorCount, warningCount, noGstinIssues } = partitionGstr1Issues(errors);
+  const hasAny = Boolean(companyIssue) || problems.length > 0 || noGstinIssues.length > 0;
+
+  if (!hasAny) {
+    return <div className="empty-state">No issues found — this period is ready for filing.</div>;
+  }
 
   return (
     <>
       {companyIssue ? <CompanyGstinCallout message={companyIssue.message} /> : null}
-      {invoiceIssues.length > 0 ? (
-        <div className="table-wrap" style={{ maxHeight: 480, overflow: 'auto' }}>
-          <table className="invoice-feed-table">
-            <caption className="sr-only">GSTR-1 validation errors</caption>
-            <thead>
-              <tr>
-                <th scope="col">Invoice #</th>
-                <th scope="col">Field</th>
-                <th scope="col">Issue</th>
-                <th scope="col">Severity</th>
-              </tr>
-            </thead>
-            <tbody>
-              {invoiceIssues.map((err, i) => (
-                <tr key={i}>
-                  <td className="text-xs">
-                    {/* A period problem is about no one document. */}
+
+      {problems.length > 0 ? (
+        <>
+          <div className="gstr1-validation-summary">
+            {errorCount > 0 ? (
+              <span className="status-chip status-chip--error">
+                {errorCount === 1 ? '1 error to fix' : `${errorCount} errors to fix`}
+              </span>
+            ) : null}
+            {warningCount > 0 ? (
+              <span className="status-chip status-chip--attention">
+                {warningCount === 1 ? '1 warning to check' : `${warningCount} warnings to check`}
+              </span>
+            ) : null}
+          </div>
+
+          {narrow ? (
+            <div className="sales-person-cards">
+              {problems.map((err, i) => (
+                <div key={i} className="sales-person-card">
+                  <div className="sales-person-card__top">
                     {err.invoice_number ? (
                       <Link
                         className="button button--ghost button--small"
@@ -423,29 +469,95 @@ export function Gstr1ValidationIssues({ errors }: { errors: Gstr1ValidationError
                       >
                         {err.invoice_number}
                       </Link>
-                    ) : '—'}
-                  </td>
-                  <td className="text-xs">{err.field}</td>
-                  <td className="text-xs">{err.message}</td>
-                  <td>
-                    <span
-                      className={`invoice-type-badge ${
-                        err.severity === 'error'
-                          ? 'invoice-type-badge--purchase'
-                          : 'invoice-type-badge--sales'
-                      }`}
-                    >
-                      {err.severity}
-                    </span>
-                  </td>
-                </tr>
+                    ) : (
+                      <strong className="sales-person-card__name">{err.field}</strong>
+                    )}
+                    <SeverityChip severity={err.severity} />
+                  </div>
+                  {err.invoice_number ? <span className="table-subtext">{err.field}</span> : null}
+                  <p className="gstr1-issue-card__message">{err.message}</p>
+                </div>
               ))}
-            </tbody>
-          </table>
+            </div>
+          ) : (
+            <div className="table-wrap">
+              <table className="invoice-feed-table">
+                <caption className="sr-only">GSTR-1 validation errors</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Invoice #</th>
+                    <th scope="col">Field</th>
+                    <th scope="col">Issue</th>
+                    <th scope="col">Severity</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {problems.map((err, i) => (
+                    <tr key={i}>
+                      <td className="text-xs">
+                        {/* A period problem is about no one document. */}
+                        {err.invoice_number ? (
+                          <Link
+                            className="button button--ghost button--small"
+                            to={`/invoices-view?search=${encodeURIComponent(err.invoice_number)}`}
+                          >
+                            {err.invoice_number}
+                          </Link>
+                        ) : '—'}
+                      </td>
+                      <td className="text-xs">{err.field}</td>
+                      <td className="text-xs">{err.message}</td>
+                      <td>
+                        <SeverityChip severity={err.severity} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      ) : noGstinIssues.length > 0 ? (
+        <p className="table-subtext">No problems to fix.</p>
+      ) : null}
+
+      {noGstinIssues.length > 0 ? (
+        <div className="sales-person-card sales-person-card--total gstr1-no-gstin-box">
+          <div className="gstr1-no-gstin-box__header">
+            <div className="gstr1-no-gstin-box__copy">
+              <strong>
+                {noGstinIssues.length === 1
+                  ? '1 bill has no customer GSTIN.'
+                  : `${noGstinIssues.length} bills have no customer GSTIN.`}
+              </strong>
+              <span className="table-subtext">
+                They are filed as B2C sales. That is fine for walk-in customers.
+              </span>
+            </div>
+            <button
+              type="button"
+              className="button button--ghost button--small"
+              aria-expanded={showNoGstinBills}
+              onClick={() => setShowNoGstinBills((open) => !open)}
+            >
+              {showNoGstinBills ? 'Hide bills' : 'Show bills'}
+            </button>
+          </div>
+          {showNoGstinBills ? (
+            <div className="gstr1-no-gstin-box__bills">
+              {noGstinIssues.map((issue, i) => (
+                <Link
+                  key={`${issue.invoice_number}-${i}`}
+                  className="button button--ghost button--small"
+                  to={`/invoices-view?search=${encodeURIComponent(issue.invoice_number)}`}
+                >
+                  {issue.invoice_number}
+                </Link>
+              ))}
+            </div>
+          ) : null}
         </div>
-      ) : companyIssue ? null : (
-        <div className="empty-state">No issues found — this period is ready for filing.</div>
-      )}
+      ) : null}
     </>
   );
 }
