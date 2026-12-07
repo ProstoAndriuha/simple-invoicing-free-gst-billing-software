@@ -3766,13 +3766,14 @@ export default function InvoicesPage() {
                 const zeroLine = items.find((item) => {
                   const product = products.find((entry) => entry.id === Number(item.productId));
                   if (!product) return false;
+                  const discountValue = lineFieldProblem(item, 'discount') ? undefined : Number(item.discount_value);
                   const { lineTotal } = computeLineTotal({
                     quantity: lineQuantity(item),
                     unitPrice: item.unit_price ? Number(item.unit_price) : product.price || 0,
                     gstRate: lineGstRateFor(item, product),
                     taxInclusive,
                     discountType: item.discount_type,
-                    discountValue: lineFieldProblem(item, 'discount') ? undefined : Number(item.discount_value),
+                    discountValue,
                     interstateSupply: composerInterstateSupply,
                   });
                   return lineTotal === 0;
