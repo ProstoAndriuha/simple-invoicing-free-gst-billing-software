@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ChevronDown, FileText, FilePlus, Link2, Mail, Pencil, ReceiptText, Share2, Trash2 } from 'lucide-react';
 import api, { getApiErrorMessage } from '../api/client';
 import type { CompanyAccount, CompanyProfile, Invoice, Ledger, LedgerAddress, LedgerStatement, OutstandingInvoice, Payment, PaymentCreate, PaymentInvoiceAllocation, PaymentUpdate, Product } from '../types/api';
@@ -110,6 +110,7 @@ export default function LedgerViewPage() {
   const { id } = useParams<{ id: string }>();
   const ledgerId = Number(id);
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { activeFY } = useFY();
 
   const [ledger, setLedger] = useState<Ledger | null>(null);
@@ -600,6 +601,16 @@ export default function LedgerViewPage() {
       setError(getApiErrorMessage(err, 'Unable to load payment'));
     }
   }
+
+  const paymentIdParam = Number(searchParams.get('payment_id'));
+  useEffect(() => {
+    if (!Number.isFinite(paymentIdParam) || paymentIdParam <= 0) return;
+    void handleLoadEditPayment(paymentIdParam);
+    const next = new URLSearchParams(searchParams);
+    next.delete('payment_id');
+    setSearchParams(next, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paymentIdParam]);
 
   async function handleUpdatePayment(e: React.FormEvent) {
     e.preventDefault();

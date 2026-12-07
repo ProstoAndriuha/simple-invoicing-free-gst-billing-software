@@ -55,21 +55,28 @@ from src.services.company_access import company_scope, legacy_default_company
 # Module-level helpers — backward-compatible shims (delegate to InventoryManager)
 # ---------------------------------------------------------------------------
 
-def invoice_has_credit_notes(db: Session, invoice_id: int) -> bool:
-    """Whether an active credit note credits the invoice.
+def active_credit_notes_for_invoice(db: Session, invoice_id: int) -> list:
+    """Every active credit note that credits the invoice, in id order (#1542).
 
     Cancelled notes do not count: their stock effect was unwound when they
     were cancelled.
     """
     from src.models.credit_note import CreditNote, CreditNoteItem  # noqa: PLC0415
 
-    query = (
-        db.query(CreditNoteItem.id)
-        .join(CreditNote, CreditNote.id == CreditNoteItem.credit_note_id)
+    return (
+        db.query(CreditNote)
+        .join(CreditNoteItem, CreditNoteItem.credit_note_id == CreditNote.id)
         .filter(CreditNoteItem.invoice_id == invoice_id)
         .filter(CreditNote.status == "active")
+        .distinct()
+        .order_by(CreditNote.id)
+        .all()
     )
-    return query.first() is not None
+
+
+def invoice_has_credit_notes(db: Session, invoice_id: int) -> bool:
+    """Whether an active credit note credits the invoice."""
+    return bool(active_credit_notes_for_invoice(db, invoice_id))
 
 
 def detach_cancelled_credit_notes(db: Session, invoice_id: int) -> None:

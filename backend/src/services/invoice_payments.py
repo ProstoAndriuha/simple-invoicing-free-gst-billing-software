@@ -569,8 +569,8 @@ def invoice_has_tds_allocated(db: Session, invoice_id: int) -> bool:
     )
 
 
-def payment_allocated_to_invoice(db: Session, invoice_id: int) -> Payment | None:
-    """The first active receipt/payment allocated to this invoice, if any (#792).
+def payments_allocated_to_invoice(db: Session, invoice_id: int) -> list[Payment]:
+    """Every active receipt/payment allocated to this invoice, in id order (#792, #1542).
 
     Cancelling an invoice that a receipt/payment is still allocated to would
     leave that voucher pointing at a cancelled invoice: it could no longer be
@@ -586,5 +586,12 @@ def payment_allocated_to_invoice(db: Session, invoice_id: int) -> Payment | None
             Payment.status == "active",
             PaymentInvoiceAllocation.invoice_id == invoice_id,
         )
-        .first()
+        .order_by(Payment.id)
+        .all()
     )
+
+
+def payment_allocated_to_invoice(db: Session, invoice_id: int) -> Payment | None:
+    """The first active receipt/payment allocated to this invoice, if any (#792)."""
+    payments = payments_allocated_to_invoice(db, invoice_id)
+    return payments[0] if payments else None

@@ -197,7 +197,9 @@ def test_cancelling_an_invoice_with_tds_is_blocked(client, db_session, sections)
     assert response.status_code == 200, response.text
     response = client.delete(f"/api/invoices/{invoice['id']}")
     assert response.status_code == 400
-    assert f"Remove this invoice from receipt {receipt['payment_number']} first" in response.json()["detail"]
+    detail = response.json()["detail"]
+    assert detail["code"] == "invoice_cancel_blocked"
+    assert f"Remove this invoice from receipt {receipt['payment_number']} first" in detail["message"]
 
     # Only once the allocation itself is cleared can the invoice be cancelled.
     response = client.put(f"/api/payments/{receipt['id']}", json={

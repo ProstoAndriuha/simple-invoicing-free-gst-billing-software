@@ -959,8 +959,47 @@ def test_cancelling_an_invoice_with_an_active_credit_note_is_refused(client, db_
 
     response = client.delete(f"/api/invoices/{invoice['id']}")
     assert response.status_code == 400, response.text
-    assert "credit notes against it" in response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "invoice_cancel_blocked"
+    assert "credit notes against it" in detail["message"]
+    assert detail["payments"] == []
+    assert detail["credit_notes"] == [{"id": note["id"], "number": note["credit_note_number"]}]
     assert _stock(db_session, product_id) == 94
+
+    # Also allocating a receipt to the same invoice returns BOTH blockers in one answer (#1542).
+    receipt = client.post(
+        "/api/payments/",
+        json={
+            "ledger_id": invoice["ledger_id"],
+            "voucher_type": "receipt",
+            "amount": 100,
+            "date": "2026-05-20T10:00:00",
+            "invoice_allocations": [{"invoice_id": invoice["id"], "allocated_amount": 100}],
+        },
+    )
+    assert receipt.status_code == 200, receipt.text
+    receipt_data = receipt.json()
+    both_resp = client.delete(f"/api/invoices/{invoice['id']}")
+    assert both_resp.status_code == 400, both_resp.text
+    both_detail = both_resp.json()["detail"]
+    assert both_detail["code"] == "invoice_cancel_blocked"
+    assert "credit notes against it" in both_detail["message"]
+    assert both_detail["credit_notes"] == [{"id": note["id"], "number": note["credit_note_number"]}]
+    assert both_detail["payments"] == [{
+        "id": receipt_data["id"],
+        "number": receipt_data["payment_number"],
+        "kind": "receipt",
+        "ledger_id": invoice["ledger_id"],
+    }]
+    assert client.put(
+        f"/api/payments/{receipt_data['id']}",
+        json={
+            "voucher_type": "receipt",
+            "amount": 100,
+            "date": "2026-05-20T10:00:00",
+            "invoice_allocations": [],
+        },
+    ).status_code == 200
 
     # Once the note is cancelled, the invoice cancels and stock is whole.
     response = client.post(f"/api/credit-notes/{note['id']}/cancel")

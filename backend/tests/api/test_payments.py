@@ -1166,7 +1166,16 @@ def test_cancelling_invoice_with_allocated_receipt_is_refused(client):
     response = client.delete(f"/api/invoices/{invoice['id']}")
 
     assert response.status_code == 400, response.text
-    assert response.json()["detail"] == f"Remove this invoice from receipt {receipt['payment_number']} first"
+    detail = response.json()["detail"]
+    assert detail["code"] == "invoice_cancel_blocked"
+    assert detail["message"] == f"Remove this invoice from receipt {receipt['payment_number']} first"
+    assert detail["payments"] == [{
+        "id": receipt["id"],
+        "number": receipt["payment_number"],
+        "kind": "receipt",
+        "ledger_id": ledger_id,
+    }]
+    assert detail["credit_notes"] == []
 
     # The invoice is still active and the allocation untouched.
     invoice_after = client.get(f"/api/invoices/{invoice['id']}")

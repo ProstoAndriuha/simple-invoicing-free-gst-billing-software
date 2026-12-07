@@ -390,6 +390,50 @@ export function getApiErrorCode(error: unknown): string | null {
   return null;
 }
 
+export type InvoiceCancelPaymentBlocker = {
+  id: number;
+  number: string;
+  kind: 'receipt' | 'payment';
+  ledger_id: number | null;
+};
+
+export type InvoiceCancelCreditNoteBlocker = {
+  id: number;
+  number: string;
+};
+
+export type InvoiceCancelBlockers = {
+  payments: InvoiceCancelPaymentBlocker[];
+  creditNotes: InvoiceCancelCreditNoteBlocker[];
+};
+
+/** Blockers returned with `invoice_cancel_blocked` when cancelling an invoice is refused. */
+export function getInvoiceCancelBlockers(error: unknown): InvoiceCancelBlockers | null {
+  if (!axios.isAxiosError(error)) return null;
+  const detail = error.response?.data?.detail;
+  if (!detail || typeof detail !== 'object' || detail.code !== 'invoice_cancel_blocked') {
+    return null;
+  }
+  const rawPayments = Array.isArray(detail.payments) ? detail.payments : [];
+  const rawNotes = Array.isArray(detail.credit_notes) ? detail.credit_notes : [];
+  const payments: InvoiceCancelPaymentBlocker[] = rawPayments.filter(
+    (p: unknown): p is InvoiceCancelPaymentBlocker =>
+      Boolean(p) &&
+      typeof p === 'object' &&
+      typeof (p as { id?: unknown }).id === 'number' &&
+      typeof (p as { number?: unknown }).number === 'string' &&
+      ((p as { kind?: unknown }).kind === 'receipt' || (p as { kind?: unknown }).kind === 'payment'),
+  );
+  const creditNotes: InvoiceCancelCreditNoteBlocker[] = rawNotes.filter(
+    (n: unknown): n is InvoiceCancelCreditNoteBlocker =>
+      Boolean(n) &&
+      typeof n === 'object' &&
+      typeof (n as { id?: unknown }).id === 'number' &&
+      typeof (n as { number?: unknown }).number === 'string',
+  );
+  return { payments, creditNotes };
+}
+
 /**
  * The message and any per-field errors of a failed request, whatever its responseType.
  * With responseType: 'blob' the server's JSON body arrives as a Blob on errors too, so

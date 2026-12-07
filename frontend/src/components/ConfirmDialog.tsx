@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { useRef } from 'react';
 import { useEscapeClose } from '../hooks/useEscapeClose';
 import { useDialogFocus } from '../hooks/useDialogFocus';
@@ -19,6 +20,10 @@ type ConfirmDialogProps = {
   danger?: boolean;
   /** Disables the confirm button while the action is in flight */
   confirmDisabled?: boolean;
+  /** Error message shown inside a .form-error alert box in place of the confirm prompt */
+  error?: ReactNode;
+  /** Custom footer actions replacing the default Cancel/Confirm buttons */
+  actions?: ReactNode;
 };
 
 /**
@@ -35,6 +40,8 @@ export default function ConfirmDialog({
   cancelText = 'Cancel',
   danger = false,
   confirmDisabled = false,
+  error,
+  actions,
 }: ConfirmDialogProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const cancelBtnRef = useRef<HTMLButtonElement>(null);
@@ -61,30 +68,38 @@ export default function ConfirmDialog({
         <div className="panel__header">
           <h2 id="confirm-dialog-title" className="nav-panel__title">{title}</h2>
         </div>
-        <p id="confirm-dialog-message" style={{ margin: '16px 0' }}>{message}</p>
-        <div className="button-row" style={{ justifyContent: 'flex-end', gap: '12px' }}>
-          <button
-            ref={cancelBtnRef}
-            type="button"
-            className="button button--secondary"
-            onClick={onCancel}
-            title={cancelText}
-            aria-label={cancelText}
-            data-initial-focus="true"
-          >
-            {cancelText}
-          </button>
-          <button
-            type="button"
-            className={`button ${danger ? 'button--danger' : 'button--primary'}`}
-            onClick={onConfirm}
-            title={confirmText}
-            aria-label={confirmText}
-            disabled={confirmDisabled}
-          >
-            {confirmText}
-          </button>
-        </div>
+        {error ? (
+          <div id="confirm-dialog-message" className="form-error" role="alert" style={{ margin: '16px 0' }}>
+            {error}
+          </div>
+        ) : (
+          <p id="confirm-dialog-message" style={{ margin: '16px 0' }}>{message}</p>
+        )}
+        {actions ?? (
+          <div className="button-row" style={{ justifyContent: 'flex-end', gap: '12px' }}>
+            <button
+              ref={cancelBtnRef}
+              type="button"
+              className="button button--secondary"
+              onClick={onCancel}
+              title={cancelText}
+              aria-label={cancelText}
+              data-initial-focus="true"
+            >
+              {cancelText}
+            </button>
+            <button
+              type="button"
+              className={`button ${danger ? 'button--danger' : 'button--primary'}`}
+              onClick={onConfirm}
+              title={confirmText}
+              aria-label={confirmText}
+              disabled={confirmDisabled}
+            >
+              {confirmText}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
