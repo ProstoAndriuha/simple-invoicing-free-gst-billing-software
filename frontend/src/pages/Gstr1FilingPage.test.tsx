@@ -128,6 +128,17 @@ describe('Gstr1FilingPage', () => {
       expect(singleOnly).toContain('1 bill has no customer GSTIN.');
       expect(singleOnly).not.toContain('<table');
       expect(singleOnly).not.toContain('No issues found');
+
+      const companyBadWithNoGstin: Gstr1ValidationError = {
+        invoice_number: '',
+        field: 'Company GSTIN',
+        message: "Your company GSTIN 'ABC' is not valid. A GSTIN has 15 characters.",
+        severity: 'error',
+      };
+      const withCompanyErr = render([companyBadWithNoGstin, noGstin(1)]);
+      expect(withCompanyErr).toContain('Open company settings');
+      expect(withCompanyErr).toContain('1 bill has no customer GSTIN.');
+      expect(withCompanyErr).not.toContain('No problems to fix.');
     });
   });
 

@@ -11406,7 +11406,6 @@ a.ledger-chip:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-bottom: 12px;
 }
 
 .gstr1-issue-card__message {
@@ -11416,14 +11415,10 @@ a.ledger-chip:focus-visible {
   overflow-wrap: anywhere;
 }
 
-.gstr1-no-gstin-box {
-  margin-top: 12px;
-}
-
 .gstr1-no-gstin-box__header {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
 }
@@ -11432,7 +11427,7 @@ a.ledger-chip:focus-visible {
   display: grid;
   gap: 2px;
   min-width: 0;
-  flex: 1 1 200px;
+  flex: 1 1 0;
 }
 
 .gstr1-no-gstin-box__bills {

@@ -406,6 +406,9 @@ export function partitionGstr1Issues(errors: Gstr1ValidationError[]) {
     }
   }
 
+  noGstinIssues.sort((a, b) =>
+    a.invoice_number.localeCompare(b.invoice_number, undefined, { numeric: true }),
+  );
   return {
     companyIssue,
     problems: [...errorProblems, ...warningProblems],
@@ -517,7 +520,7 @@ export function Gstr1ValidationIssues({ errors }: { errors: Gstr1ValidationError
             </div>
           )}
         </>
-      ) : noGstinIssues.length > 0 ? (
+      ) : !companyIssue && noGstinIssues.length > 0 ? (
         <p className="table-subtext">No problems to fix.</p>
       ) : null}
 
@@ -538,13 +541,14 @@ export function Gstr1ValidationIssues({ errors }: { errors: Gstr1ValidationError
               type="button"
               className="button button--ghost button--small"
               aria-expanded={showNoGstinBills}
+              aria-controls="gstr1-no-gstin-bills"
               onClick={() => setShowNoGstinBills((open) => !open)}
             >
               {showNoGstinBills ? 'Hide bills' : 'Show bills'}
             </button>
           </div>
           {showNoGstinBills ? (
-            <div className="gstr1-no-gstin-box__bills">
+            <div id="gstr1-no-gstin-bills" className="gstr1-no-gstin-box__bills">
               {noGstinIssues.map((issue, i) => (
                 <Link
                   key={`${issue.invoice_number}-${i}`}
