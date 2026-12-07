@@ -1,13 +1,13 @@
 """GSTR-1 export and validation at the edges of what a file can report."""
 import csv
 import json
-from datetime import timedelta
+from datetime import date, timedelta
 from io import StringIO
 from types import SimpleNamespace
 
 import pytest
 
-from src.api.routes.ledgers import _note_section
+from src.api.routes.ledgers import _negative_row_warnings, _note_section
 from src.models.buyer import Buyer
 from src.models.company import CompanyProfile
 from src.models.credit_note import CreditNoteItem
@@ -232,12 +232,82 @@ def test_negative_rows_warn_without_blocking(client, seller, db_session):
     assert result["status"] == "valid"
     b2cs = _by_field(result, "B2CS")
     hsn = _by_field(result, "HSN summary")
-    assert len(b2cs) == 1 and b2cs[0]["severity"] == "warning" and "-1000.00" in b2cs[0]["message"]
+    assert len(b2cs) == 1 and b2cs[0]["severity"] == "warning"
+    assert "state 29 (Karnataka)" in b2cs[0]["message"]
+    assert "-₹1,000.00" in b2cs[0]["message"]
     assert len(hsn) == 1 and hsn[0]["severity"] == "warning" and "8471" in hsn[0]["message"]
 
     data = _export(client)
     assert data["b2cs"][0]["txval"] == -1000.0
     assert data["hsn"]["hsn_b2c"][0]["qty"] == -1.0
+
+
+def test_negative_row_warning_lists_only_negative_cgst_and_sgst(client, seller, db_session):
+    """When inter-state sales keep qty/taxable positive, HSN warns only on negative CGST and SGST."""
+    widget = _create_product(client, "S-1", "Widget", hsn_sac="8471")
+    local = _create_ledger(client, "Local Walk-in")
+    out_of_state = _create_ledger(client, "MH Walk-in")
+
+    prior_sale = _sale(client, local, widget, items=[_line(widget, 1, 1000, gst_rate=18)])
+    _note(client, [prior_sale])
+    _move_out_of_period(db_session, prior_sale)
+    _sale(client, out_of_state, widget, items=[_line(widget, 2, 1000, gst_rate=18)], place_of_supply="27")
+
+    result = _validate(client)
+
+    assert result["status"] == "valid"
+    [hsn] = _by_field(result, "HSN summary")
+    assert hsn["severity"] == "warning"
+    assert "The HSN 8471 row at 18% has negative CGST (-₹90.00) and SGST (-₹90.00)." in hsn["message"]
+    assert "quantity" not in hsn["message"]
+    assert "taxable value" not in hsn["message"]
+    assert "The portal may refuse a negative row." in hsn["message"]
+
+    [b2cs] = _by_field(result, "B2CS")
+    assert b2cs["severity"] == "warning"
+    assert (
+        "The state 29 (Karnataka) row at 18% has negative "
+        "taxable value (-₹1,000.00), CGST (-₹90.00) and SGST (-₹90.00)."
+    ) in b2cs["message"]
+
+
+def test_negative_row_warning_formatting_edges():
+    b2cs_rows = [
+        {"pos": "27", "rt": 18, "txval": -123456.0, "iamt": 0.0, "camt": -11111.04, "samt": -11111.04},
+        {"pos": "99", "rt": 5, "txval": 0.0, "iamt": -25.0, "camt": 0.0, "samt": 0.0},
+    ]
+    hsn_section = {
+        "hsn_b2c": [
+            {"hsn_sc": "8471", "rt": 18, "qty": -1, "txval": 500.0, "iamt": 0.0, "camt": 0.0, "samt": 0.0},
+            {"hsn_sc": "8471", "rt": 18, "qty": 7, "txval": 5418.77, "iamt": 1114.66, "camt": -69.67, "samt": -69.67},
+        ]
+    }
+
+    warnings = _negative_row_warnings(b2cs_rows, hsn_section, date(2026, 10, 1), date(2026, 12, 31))
+
+    assert [w.message for w in warnings] == [
+        (
+            "The state 27 (Maharashtra) row at 18% has negative taxable value (-₹1,23,456.00), "
+            "CGST (-₹11,111.04) and SGST (-₹11,111.04). "
+            "Check the credit notes for this state in October to December 2026. "
+            "The portal may refuse a negative row."
+        ),
+        (
+            "The state 99 row at 5% has negative IGST (-₹25.00). "
+            "Check the credit notes for this state in October to December 2026. "
+            "The portal may refuse a negative row."
+        ),
+        (
+            "The HSN 8471 row at 18% has negative quantity (-1). "
+            "Check the credit notes for this HSN in October to December 2026. "
+            "The portal may refuse a negative row."
+        ),
+        (
+            "The HSN 8471 row at 18% has negative CGST (-₹69.67) and SGST (-₹69.67). "
+            "Check the credit notes for this HSN in October to December 2026. "
+            "The portal may refuse a negative row."
+        ),
+    ]
 
 
 # ── Table 13: cancelled credit notes (#800) ────────────────────────────────────

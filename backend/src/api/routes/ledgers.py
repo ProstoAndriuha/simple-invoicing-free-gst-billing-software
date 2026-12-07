@@ -50,7 +50,8 @@ from src.services.pdf_templates.builders import _e, _fmt_rate
 from src.services.share_documents import get_ledger as get_shared_ledger, render_statement_pdf
 from src.services.gst_tax_service import b2cl_limit, gstr1_section, india_now, invoice_filing_pos, is_b2cl_invoice, is_interstate_pos, needs_place_of_supply
 from src.services.uqc import hsn_uqc
-from src.core.validation import GSTIN_REGEX, GSTR1_DOCUMENT_NUMBER_RULE, HSN_SAC_REGEX, is_gst_rate_slab, is_gstr1_document_number, is_known_hsn_sac
+from src.core.currency import format_inr
+from src.core.validation import GSTIN_REGEX, GST_STATE_NAMES, GSTR1_DOCUMENT_NUMBER_RULE, HSN_SAC_REGEX, is_gst_rate_slab, is_gstr1_document_number, is_known_hsn_sac
 from src.services.company_access import company_scope, legacy_default_company
 
 logger = logging.getLogger(__name__)
@@ -2643,24 +2644,75 @@ def _hsn_section(
     return {"data": rows_of(merged)}
 
 
-def _negative_row_warnings(b2cs_rows: list[dict], hsn_section: dict[str, list[dict]]) -> list[Gstr1ValidationError]:
+def _join_prose(items: list[str]) -> str:
+    if len(items) == 1:
+        return items[0]
+    if len(items) == 2:
+        return f"{items[0]} and {items[1]}"
+    return f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+def _format_return_period(from_date: date, to_date: date) -> str:
+    from_month = calendar.month_name[from_date.month]
+    to_month = calendar.month_name[to_date.month]
+    if from_date.year == to_date.year and from_date.month == to_date.month:
+        return f"{from_month} {from_date.year}"
+    if from_date.year == to_date.year:
+        return f"{from_month} to {to_month} {to_date.year}"
+    return f"{from_month} {from_date.year} to {to_month} {to_date.year}"
+
+
+def _negative_fields(row: dict, fields: tuple[tuple[str, str, bool], ...]) -> list[str]:
+    parts: list[str] = []
+    for key, label, is_money in fields:
+        value = row[key]
+        if value < 0:
+            formatted = format_inr(value) if is_money else f"{value:g}"
+            parts.append(f"{label} ({formatted})")
+    return parts
+
+
+def _negative_row_warnings(
+    b2cs_rows: list[dict],
+    hsn_section: dict[str, list[dict]],
+    from_date: date,
+    to_date: date,
+) -> list[Gstr1ValidationError]:
     """A warning for each row in the file that a period's credit notes took below zero."""
-    advice = "Credit notes outweigh this period's sales there, and the portal may refuse a negative row. Check it before filing."
+    period = _format_return_period(from_date, to_date)
+    b2cs_fields = (
+        ("txval", "taxable value", True),
+        ("iamt", "IGST", True),
+        ("camt", "CGST", True),
+        ("samt", "SGST", True),
+    )
+    hsn_fields = (
+        ("qty", "quantity", False),
+        *b2cs_fields,
+    )
     warnings: list[Gstr1ValidationError] = []
     for row in b2cs_rows:
-        if min(row["txval"], row["iamt"], row["camt"], row["samt"]) < 0:
+        negatives = _negative_fields(row, b2cs_fields)
+        if negatives:
+            code = str(row["pos"])
+            state_name = GST_STATE_NAMES.get(code)
+            state_label = f"state {code} ({state_name})" if state_name else f"state {code}"
             warnings.append(Gstr1ValidationError(
                 invoice_number="", field="B2CS", severity="warning",
-                message=f"The row for state {row['pos']} at {row['rt']:g}% is negative (taxable {row['txval']:.2f}). {advice}",
+                message=(
+                    f"The {state_label} row at {row['rt']:g}% has negative {_join_prose(negatives)}. "
+                    f"Check the credit notes for this state in {period}. The portal may refuse a negative row."
+                ),
             ))
     for rows in hsn_section.values():
         for row in rows:
-            if min(row["qty"], row["txval"], row["iamt"], row["camt"], row["samt"]) < 0:
+            negatives = _negative_fields(row, hsn_fields)
+            if negatives:
                 warnings.append(Gstr1ValidationError(
                     invoice_number="", field="HSN summary", severity="warning",
                     message=(
-                        f"The row for HSN {row['hsn_sc']} at {row['rt']:g}% is negative "
-                        f"(quantity {row['qty']:g}, taxable {row['txval']:.2f}). {advice}"
+                        f"The HSN {row['hsn_sc']} row at {row['rt']:g}% has negative {_join_prose(negatives)}. "
+                        f"Check the credit notes for this HSN in {period}. The portal may refuse a negative row."
                     ),
                 ))
     return warnings
@@ -2997,6 +3049,8 @@ def gstr1_validate(
     errors.extend(_negative_row_warnings(
         _b2cs_rows(filed_sales, credit_notes, invoices_by_id, company_pos),
         _hsn_section(db, filed_sales, credit_notes, invoices_by_id, to_date),
+        from_date,
+        to_date,
     ))
 
     invalid_set = {e.invoice_number for e in errors if e.severity == "error"} & seen_numbers.keys()
