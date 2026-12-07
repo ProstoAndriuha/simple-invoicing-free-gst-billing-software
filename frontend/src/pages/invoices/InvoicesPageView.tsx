@@ -9,6 +9,7 @@ import api, { getApiErrorCode, getApiErrorMessage } from '../../api/client';
 import type { CompanyAccount, CompanyProfile, DiscountMode, Invoice, InvoiceCreate, Ledger, LedgerAddress, Payment, PaymentCreate, Product, DeliveryChallanConversionDraft, Quotation, QuotationConversionDraft, QuotationFields } from '../../types/api';
 import InvoicePreview from '../../components/InvoicePreview';
 import QuotationPreview from '../../components/QuotationPreview';
+import ConfirmDialog from '../../components/ConfirmDialog';
 import ScanBar, { type ScanOutcome, type ScanResolution } from '../../components/ScanBar';
 import StatusToasts from '../../components/StatusToasts';
 import ProductCombobox from '../../components/ProductCombobox';
@@ -137,9 +138,11 @@ import {
   discountProblem,
   fieldProblemMessage,
   formatMoneyLimit,
+  isZeroTotalBill,
   lineAmountProblem,
   priceProblem,
   quantityProblem,
+  zeroTotalBillCopy,
   type ComposerProblem,
   offersAllowDecimals,
   wholeQuantityAdminNote,
@@ -240,6 +243,8 @@ export default function InvoicesPage() {
   const isQuote = isQuotationVoucher(voucherType);
   const isSaleLike = isSaleLikeVoucher(voucherType);
   const [showReceiptModal, setShowReceiptModal] = useState(false);
+  const [showZeroBillConfirm, setShowZeroBillConfirm] = useState(false);
+  const zeroBillOkRef = useRef(false);
   const [taxInclusive, setTaxInclusive] = useState(initialPrefs.taxInclusive);
   const [applyRoundOff, setApplyRoundOff] = useState(initialPrefs.applyRoundOff);
   const [invoiceDiscountType, setInvoiceDiscountType] = useState<'percentage' | 'net'>(initialPrefs.invoiceDiscountType);
@@ -2192,6 +2197,18 @@ export default function InvoicesPage() {
       return;
     }
 
+    const needsZeroBillConfirm = isZeroTotalBill({
+      voucherType,
+      hasPickedLine: items.some((item) => Boolean(item.productId)),
+      total: projectedTotalAmount,
+    });
+    if (zeroBillOkRef.current) {
+      zeroBillOkRef.current = false;
+    } else if (needsZeroBillConfirm) {
+      setShowZeroBillConfirm(true);
+      return;
+    }
+
     /* A line with no product, and a tracked line with no serials, were stopped
        above: the product combobox is invalid until a product is picked, and a
        tracked line with no serials is an invoice for units nobody has
@@ -3729,6 +3746,46 @@ export default function InvoicesPage() {
           onError={(message) => setError(message)}
         />
       ) : null}
+
+      {showZeroBillConfirm ? (() => {
+        const copy = zeroTotalBillCopy(activeCurrencyCode);
+        return (
+          <ConfirmDialog
+            title={copy.title}
+            message={copy.message}
+            confirmText={copy.confirmText}
+            cancelText={copy.cancelText}
+            onConfirm={() => {
+              setShowZeroBillConfirm(false);
+              zeroBillOkRef.current = true;
+              window.setTimeout(() => composerFormRef.current?.requestSubmit(), 0);
+            }}
+            onCancel={() => {
+              setShowZeroBillConfirm(false);
+              window.setTimeout(() => {
+                const zeroLine = items.find((item) => {
+                  const product = products.find((entry) => entry.id === Number(item.productId));
+                  if (!product) return false;
+                  const { lineTotal } = computeLineTotal({
+                    quantity: lineQuantity(item),
+                    unitPrice: item.unit_price ? Number(item.unit_price) : product.price || 0,
+                    gstRate: lineGstRateFor(item, product),
+                    taxInclusive,
+                    discountType: item.discount_type,
+                    discountValue: lineFieldProblem(item, 'discount') ? undefined : Number(item.discount_value),
+                    interstateSupply: composerInterstateSupply,
+                  });
+                  return lineTotal === 0;
+                });
+                const target = zeroLine
+                  ? document.getElementById(`invoice-price-${zeroLine.id}`)
+                  : composerFormRef.current?.querySelector<HTMLButtonElement>('.composer-submit > .button--primary');
+                if (target instanceof HTMLElement) target.focus();
+              }, 0);
+            }}
+          />
+        );
+      })() : null}
     </div>
   );
 }

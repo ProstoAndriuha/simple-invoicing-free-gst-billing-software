@@ -145,6 +145,34 @@ export function billTotalProblem(total: number, hasLineAmountMax: boolean): 'bil
   return isMoneyTooLarge(total) ? 'bill-total-max' : null;
 }
 
+/** True when a sales or purchase bill with at least one picked product adds up to zero (#1543). */
+export function isZeroTotalBill(options: {
+  voucherType: string;
+  hasPickedLine: boolean;
+  total: number;
+}): boolean {
+  if (options.voucherType !== 'sales' && options.voucherType !== 'purchase') return false;
+  if (!options.hasPickedLine) return false;
+  return options.total === 0;
+}
+
+/** Confirmation copy for saving a ₹0.00 bill, using the company's currency symbol (#1543). */
+export function zeroTotalBillCopy(currencyCode = 'INR'): {
+  title: string;
+  message: string;
+  confirmText: string;
+  cancelText: string;
+} {
+  const zeroFull = formatCurrency(0, currencyCode);
+  const zeroShort = zeroFull.endsWith('.00') ? zeroFull.slice(0, -3) : zeroFull;
+  return {
+    title: `Save a bill of ${zeroFull}?`,
+    message: `Every line on this bill adds up to ${zeroShort}. That's fine for free samples. If a price or quantity is missing, go back and fix it.`,
+    confirmText: `Save ${zeroShort} bill`,
+    cancelText: 'Go back',
+  };
+}
+
 export function quantityProblem(value: string, allowDecimal: boolean): ComposerProblemKind | null {
   if (value.trim() === '') return 'quantity-missing';
   const quantity = Number(value);

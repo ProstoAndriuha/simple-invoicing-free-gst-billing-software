@@ -15,6 +15,7 @@ import {
   formatMoneyLimit,
   inPageOrder,
   isMoneyTooLarge,
+  isZeroTotalBill,
   lineAmountProblem,
   MONEY_LIMIT,
   priceProblem,
@@ -23,6 +24,7 @@ import {
   wholeQuantityAdminNote,
   unsavedItemMessage,
   unsavedItemsSentence,
+  zeroTotalBillCopy,
   type ComposerProblem,
   type ProblemProduct,
 } from './composerProblems';
@@ -461,5 +463,33 @@ describe('line and bill totals at or above ₹10 crore (#1518)', () => {
     ];
     expect(inPageOrder(problems).map((problem) => problem.kind))
       .toEqual(['product', 'line-amount-max', 'price-min', 'bill-discount-max', 'bill-total-max']);
+  });
+});
+
+describe('zero-total bill confirmation (#1543)', () => {
+  it('opens at ₹0.00 for sales and purchase bills, not at ₹0.01, and not for quotations', () => {
+    expect(isZeroTotalBill({ voucherType: 'sales', hasPickedLine: true, total: 0 })).toBe(true);
+    expect(isZeroTotalBill({ voucherType: 'purchase', hasPickedLine: true, total: 0 })).toBe(true);
+    expect(isZeroTotalBill({ voucherType: 'sales', hasPickedLine: true, total: 0.01 })).toBe(false);
+    expect(isZeroTotalBill({ voucherType: 'sales', hasPickedLine: false, total: 0 })).toBe(false);
+    expect(isZeroTotalBill({ voucherType: 'quotation', hasPickedLine: true, total: 0 })).toBe(false);
+    expect(isZeroTotalBill({ voucherType: 'proforma', hasPickedLine: true, total: 0 })).toBe(false);
+    expect(isZeroTotalBill({ voucherType: 'receipt', hasPickedLine: true, total: 0 })).toBe(false);
+    expect(isZeroTotalBill({ voucherType: 'payment', hasPickedLine: true, total: 0 })).toBe(false);
+  });
+
+  it('formats the dialog copy with the company currency symbol', () => {
+    expect(zeroTotalBillCopy('INR')).toEqual({
+      title: 'Save a bill of ₹0.00?',
+      message: "Every line on this bill adds up to ₹0. That's fine for free samples. If a price or quantity is missing, go back and fix it.",
+      confirmText: 'Save ₹0 bill',
+      cancelText: 'Go back',
+    });
+    expect(zeroTotalBillCopy('USD')).toEqual({
+      title: 'Save a bill of $0.00?',
+      message: "Every line on this bill adds up to $0. That's fine for free samples. If a price or quantity is missing, go back and fix it.",
+      confirmText: 'Save $0 bill',
+      cancelText: 'Go back',
+    });
   });
 });
