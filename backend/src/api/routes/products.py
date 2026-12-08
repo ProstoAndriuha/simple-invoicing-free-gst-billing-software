@@ -43,6 +43,7 @@ from src.schemas.product import (
 from src.api.deps import get_active_company, get_current_user, require_company_role
 from src.api.pagination import MAX_PAGE
 from src.api.search import contains_pattern
+from src.core.csv_safety import csv_text
 from src.core.analytics import distinct_id_for, track
 from src.core.csv_decoding import CsvDecodeError, decode_csv_upload
 from src.core.document_limits import MONEY_STORAGE_CUTOFF, QUANTITY_STORAGE_CUTOFF
@@ -961,16 +962,16 @@ def export_products_csv(
 
     for product, stock in rows:
         writer.writerow([
-            product.name,
-            product.sku,
+            csv_text(product.name),
+            csv_text(product.sku),
             "",  # Category — not stored
             str(float(product.purchase_price or 0)),
             str(product.price),
             str(float(stock)),
             str(float(product.reorder_level or 0)),
-            product.description or "",
-            product.hsn_sac or "",
-            product.unit or "",
+            csv_text(product.description),
+            csv_text(product.hsn_sac),
+            csv_text(product.unit),
             str(product.gst_rate),
         ])
 

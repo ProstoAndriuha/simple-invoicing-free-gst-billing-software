@@ -20,6 +20,7 @@ from src.api.deps import get_active_company, get_current_user, require_company_r
 from src.api.pagination import MAX_PAGE
 from src.api.search import contains_pattern
 from src.core.analytics import distinct_id_for, track
+from src.core.csv_safety import csv_text
 from src.db.session import get_db
 from src.models.buyer import Buyer as Ledger
 from src.models.company import CompanyProfile
@@ -956,10 +957,10 @@ def download_day_book_csv(
     for entry in day_book_data.entries:
       writer.writerow([
         entry.date.date().isoformat(),
-        entry.voucher_type,
-        entry.reference_number or "",
-        entry.ledger_name,
-        entry.particulars,
+        csv_text(entry.voucher_type),
+        csv_text(entry.reference_number),
+        csv_text(entry.ledger_name),
+        csv_text(entry.particulars),
         f"{entry.debit:.2f}" if entry.debit > 0 else "",
         f"{entry.credit:.2f}" if entry.credit > 0 else "",
       ])
@@ -993,10 +994,10 @@ def _tax_ledger_csv(entries: list[TaxLedgerEntry]) -> str:
         )
         writer.writerow([
             entry.date.date().isoformat(),
-            entry.reference_number,
-            entry.voucher_type,
-            entry.ledger_name,
-            entry.ledger_gst or "",
+            csv_text(entry.reference_number),
+            csv_text(entry.voucher_type),
+            csv_text(entry.ledger_name),
+            csv_text(entry.ledger_gst),
             f"{entry.taxable_amount:.2f}",
             f"{entry.debit_cgst + entry.credit_cgst:.2f}",
             f"{entry.debit_sgst + entry.credit_sgst:.2f}",
@@ -1622,9 +1623,9 @@ def download_ledger_statement_csv(
         balance += Decimal(str(entry.debit)) - Decimal(str(entry.credit))
         writer.writerow([
             entry.date.date().isoformat(),
-            entry.voucher_type,
-            entry.reference_number or "",
-            entry.particulars,
+            csv_text(entry.voucher_type),
+            csv_text(entry.reference_number),
+            csv_text(entry.particulars),
             f"{entry.debit:.2f}" if entry.debit > 0 else "",
             f"{entry.credit:.2f}" if entry.credit > 0 else "",
             *_statement_balance_cells(balance),

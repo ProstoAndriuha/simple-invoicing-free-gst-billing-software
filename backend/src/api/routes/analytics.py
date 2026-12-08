@@ -9,6 +9,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from src.api.deps import get_active_company, get_current_user
+from src.core.csv_safety import csv_text
 from src.core.currency import resolve_currency_code
 from src.db.session import get_db
 from src.models.company import CompanyProfile
@@ -498,8 +499,8 @@ def download_sales_by_product_csv(
     ])
     for row in report.rows:
         writer.writerow([
-            row.name,
-            row.sku or "",
+            csv_text(row.name),
+            csv_text(row.sku),
             _csv_quantity(row.quantity_sold),
             f"{row.sales_amount:.2f}",
             f"{row.average_selling_price:.2f}",
@@ -681,8 +682,8 @@ def download_profit_loss_csv(
     ])
     for row in report.product_rows:
         writer.writerow([
-            row.name,
-            row.sku or "",
+            csv_text(row.name),
+            csv_text(row.sku),
             _csv_quantity(row.quantity_sold),
             f"{row.average_selling_price:.2f}",
             f"{row.purchase_price:.2f}",
