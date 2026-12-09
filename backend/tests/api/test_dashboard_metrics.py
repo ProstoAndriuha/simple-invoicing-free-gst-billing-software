@@ -337,3 +337,175 @@ def test_dashboard_receivables_matches_ageing_across_offset_and_open_ledgers(cli
     assert receivables["overdue_amount"] == ageing_overdue_amount
     assert receivables["overdue_count"] == ageing_overdue_count
     assert receivables["unpaid_count"] == 3
+
+
+def test_dashboard_net_sales_this_month_and_top_products_match_analytics_after_credit_note(client):
+    """Issue #1644: dashboard Net sales, This month, monthly trend, and Best sellers
+    must subtract active outward credit notes by credit_note_date, matching Analytics."""
+    product = _create_product(client, "DASH-CN-1", "Returned Widget", 1000, initial_quantity=20)
+    ledger = _create_ledger(client, "Credit Note Customer")
+
+    # 1. Sales bill for 10 x 1,000 + 18% GST = 11,800 dated this month.
+    inv_res = client.post(
+        "/api/invoices/",
+        json={
+            "voucher_type": "sales",
+            "ledger_id": ledger,
+            "items": [{"product_id": product, "quantity": 10, "unit_price": 1000, "gst_rate": 18}],
+        },
+    )
+    assert inv_res.status_code == 200, inv_res.text
+    invoice = inv_res.json()
+    assert invoice["total_amount"] == 11800
+
+    # 2. Active sales return credit note for 2 units = 2,360.
+    cn_res = client.post(
+        "/api/credit-notes/",
+        json={
+            "ledger_id": ledger,
+            "credit_note_type": "return",
+            "direction": "outward",
+            "invoice_ids": [invoice["id"]],
+            "items": [
+                {
+                    "invoice_id": invoice["id"],
+                    "invoice_item_id": invoice["items"][0]["id"],
+                    "quantity": 2,
+                }
+            ],
+        },
+    )
+    assert cn_res.status_code == 201, cn_res.text
+    assert cn_res.json()["total_amount"] == 2360
+
+    # 3. Cancelled credit note for 1 unit must NOT reduce dashboard totals.
+    cancelled_cn = client.post(
+        "/api/credit-notes/",
+        json={
+            "ledger_id": ledger,
+            "credit_note_type": "return",
+            "direction": "outward",
+            "invoice_ids": [invoice["id"]],
+            "items": [
+                {
+                    "invoice_id": invoice["id"],
+                    "invoice_item_id": invoice["items"][0]["id"],
+                    "quantity": 1,
+                }
+            ],
+        },
+    )
+    assert cancelled_cn.status_code == 201, cancelled_cn.text
+    cancel_res = client.post(f"/api/credit-notes/{cancelled_cn.json()['id']}/cancel")
+    assert cancel_res.status_code == 200, cancel_res.text
+
+    metrics = client.get("/api/dashboard/metrics").json()
+    assert metrics["sales"]["total_sales"] == 9440
+    assert metrics["sales"]["this_month_sales"] == 9440
+    assert metrics["sales"]["average_invoice_value"] == 9440
+    assert metrics["charts"]["monthly"][-1]["sales"] == 9440
+    assert [(row["product_id"], row["quantity"], row["revenue"]) for row in metrics["charts"]["top_products"]] == [
+        (product, 8, 9440),
+    ]
+
+    # Cross-check directly against Analytics monthly sales for the current month.
+    month_key = metrics["charts"]["monthly"][-1]["month"]
+    year, month = map(int, month_key.split("-"))
+    month_start = date(year, month, 1)
+    next_month = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
+    month_end = next_month - timedelta(days=1)
+    analytics = client.get(
+        "/api/analytics/sales-by-month",
+        params={"from_date": month_start.isoformat(), "to_date": month_end.isoformat()},
+    )
+    assert analytics.status_code == 200, analytics.text
+    assert analytics.json()["totals"]["total_sales"] == metrics["sales"]["this_month_sales"]
+
+
+def test_dashboard_credit_notes_respect_direction_type_and_note_date(client, monkeypatch):
+    """Outward notes reduce sales in their credit_note_date month; discount notes reduce
+    revenue without reducing sold quantity; inward notes reduce purchases only."""
+    monkeypatch.setattr("src.api.routes.dashboard.india_today", lambda: date(2026, 12, 9))
+    product = _create_product(client, "DASH-CN-2", "Season Widget", 100, initial_quantity=50)
+    customer = _create_ledger(client, "Season Customer")
+    supplier = _create_ledger(client, "Season Supplier")
+
+    # Sales bill in November (10 x 100 = 1,000, 0% GST)
+    nov_sale = client.post(
+        "/api/invoices/",
+        json={
+            "voucher_type": "sales",
+            "ledger_id": customer,
+            "invoice_date": "2026-11-15",
+            "items": [{"product_id": product, "quantity": 10, "unit_price": 100, "gst_rate": 0}],
+        },
+    )
+    assert nov_sale.status_code == 200, nov_sale.text
+    nov_inv = nov_sale.json()
+
+    # Discount credit note dated in December for 150 against the November bill
+    dec_discount = client.post(
+        "/api/credit-notes/",
+        json={
+            "ledger_id": customer,
+            "credit_note_type": "discount",
+            "direction": "outward",
+            "credit_note_date": "2026-12-05",
+            "invoice_ids": [nov_inv["id"]],
+            "items": [
+                {
+                    "invoice_id": nov_inv["id"],
+                    "invoice_item_id": nov_inv["items"][0]["id"],
+                    "discount_amount_inclusive": 150,
+                }
+            ],
+        },
+    )
+    assert dec_discount.status_code == 201, dec_discount.text
+
+    # Purchase bill in December (5 x 100 = 500) + inward credit note (1 x 100 = 100)
+    dec_purchase = client.post(
+        "/api/invoices/",
+        json={
+            "voucher_type": "purchase",
+            "ledger_id": supplier,
+            "supplier_invoice_number": "SUP-CN-1",
+            "invoice_date": "2026-12-02",
+            "items": [{"product_id": product, "quantity": 5, "unit_price": 100, "gst_rate": 0}],
+        },
+    )
+    assert dec_purchase.status_code == 200, dec_purchase.text
+    pur_inv = dec_purchase.json()
+
+    inward_cn = client.post(
+        "/api/credit-notes/",
+        json={
+            "ledger_id": supplier,
+            "credit_note_type": "return",
+            "direction": "inward",
+            "supplier_credit_note_number": "SCN-1",
+            "supplier_credit_note_date": "2026-12-04",
+            "credit_note_date": "2026-12-04",
+            "invoice_ids": [pur_inv["id"]],
+            "items": [
+                {
+                    "invoice_id": pur_inv["id"],
+                    "invoice_item_id": pur_inv["items"][0]["id"],
+                    "quantity": 1,
+                }
+            ],
+        },
+    )
+    assert inward_cn.status_code == 201, inward_cn.text
+
+    metrics = client.get("/api/dashboard/metrics").json()
+    assert metrics["sales"]["total_sales"] == 850
+    assert metrics["sales"]["this_month_sales"] == -150
+    assert metrics["sales"]["total_purchases"] == 400
+    assert metrics["charts"]["monthly"][-2]["sales"] == 1000
+    assert metrics["charts"]["monthly"][-1]["sales"] == -150
+    assert metrics["charts"]["monthly"][-1]["purchases"] == 400
+    # Discount note reduces revenue (1000 - 150 = 850) without reducing sold quantity (10).
+    assert [(row["product_id"], row["quantity"], row["revenue"]) for row in metrics["charts"]["top_products"]] == [
+        (product, 10, 850),
+    ]

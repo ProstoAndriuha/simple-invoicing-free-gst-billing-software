@@ -2,12 +2,13 @@ from datetime import date
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import and_, case, func
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import Session
 
 from src.api.deps import get_active_company, get_current_user
 from src.db.session import get_db
 from src.models.company import CompanyProfile
+from src.models.credit_note import CreditNote, CreditNoteItem
 from src.models.inventory import Inventory
 from src.models.invoice import Invoice, InvoiceItem
 from src.models.payment import Payment
@@ -98,7 +99,7 @@ def get_dashboard_metrics(
         stock_value=float(stock_value),
     )
 
-    # --- Sales / Purchases (active invoices only) ------------------------
+    # --- Sales / Purchases (active invoices, net of active credit notes) -
     sales_case = (Invoice.voucher_type == "sales", Invoice.total_amount)
     purchase_case = (Invoice.voucher_type == "purchase", Invoice.total_amount)
     sales_row = (
@@ -125,14 +126,43 @@ def get_dashboard_metrics(
         .filter(Invoice.company_id == company_id, Invoice.status == "active")
         .one()
     )
+    # Outward notes reverse sales and inward (supplier) notes reverse purchases;
+    # a NULL direction predates the column and was always outward (same rule as
+    # analytics_reports). Notes reduce the month of credit_note_date.
+    is_outward_note = or_(CreditNote.direction == "outward", CreditNote.direction.is_(None))
+    is_inward_note = CreditNote.direction == "inward"
+    credit_note_row = (
+        db.query(
+            func.coalesce(func.sum(case((is_outward_note, CreditNote.total_amount), else_=0)), 0),
+            func.coalesce(func.sum(case((is_inward_note, CreditNote.total_amount), else_=0)), 0),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            is_outward_note
+                            & (CreditNote.credit_note_date >= month_start)
+                            & (CreditNote.credit_note_date < next_month_start),
+                            CreditNote.total_amount,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+        )
+        .filter(CreditNote.company_id == company_id, CreditNote.status == "active")
+        .one()
+    )
     sales_count = int(sales_row[0] or 0)
-    total_sales = Decimal(str(sales_row[2] or 0))
+    total_sales = Decimal(str(sales_row[2] or 0)) - Decimal(str(credit_note_row[0] or 0))
+    total_purchases = Decimal(str(sales_row[3] or 0)) - Decimal(str(credit_note_row[1] or 0))
+    this_month_sales = Decimal(str(sales_row[4] or 0)) - Decimal(str(credit_note_row[2] or 0))
     sales = SalesMetrics(
         sales_invoice_count=sales_count,
         purchase_invoice_count=int(sales_row[1] or 0),
         total_sales=float(total_sales),
-        total_purchases=float(Decimal(str(sales_row[3] or 0))),
-        this_month_sales=float(Decimal(str(sales_row[4] or 0))),
+        total_purchases=float(total_purchases),
+        this_month_sales=float(this_month_sales),
         average_invoice_value=float(total_sales / sales_count) if sales_count else 0.0,
     )
 
@@ -220,6 +250,24 @@ def get_dashboard_metrics(
         elif voucher_type == "purchase":
             buckets[key]["purchases"] += Decimal(str(amount or 0))
 
+    credit_note_rows = (
+        db.query(CreditNote.credit_note_date, CreditNote.direction, CreditNote.total_amount)
+        .filter(
+            CreditNote.company_id == company_id,
+            CreditNote.status == "active",
+            CreditNote.credit_note_date >= window_start,
+        )
+        .all()
+    )
+    for note_date, direction, amount in credit_note_rows:
+        key = (note_date.year, note_date.month)
+        if key not in buckets:
+            continue
+        if (direction or "outward") == "outward":
+            buckets[key]["sales"] -= Decimal(str(amount or 0))
+        elif direction == "inward":
+            buckets[key]["purchases"] -= Decimal(str(amount or 0))
+
     receipt_rows = (
         db.query(Payment.date, Payment.amount)
         .filter(
@@ -278,6 +326,31 @@ def get_dashboard_metrics(
         product_totals[row.product_id] = (
             name, quantity + row.quantity, revenue + row.line_total - discount,
         )
+
+    credit_note_product_lines = (
+        db.query(
+            CreditNoteItem.product_id,
+            CreditNote.credit_note_type,
+            CreditNoteItem.quantity,
+            CreditNoteItem.taxable_amount,
+            CreditNoteItem.tax_amount,
+        )
+        .join(CreditNote, CreditNoteItem.credit_note_id == CreditNote.id)
+        .filter(
+            CreditNote.company_id == company_id,
+            CreditNote.status == "active",
+            is_outward_note,
+            CreditNoteItem.product_id.isnot(None),
+        )
+        .all()
+    )
+    for product_id, note_type, note_qty, note_taxable, note_tax in credit_note_product_lines:
+        if product_id not in product_totals:
+            continue
+        name, quantity, revenue = product_totals[product_id]
+        returned_qty = Decimal(str(note_qty or 0)) if note_type == "return" else Decimal("0")
+        credited_revenue = Decimal(str(note_taxable or 0)) + Decimal(str(note_tax or 0))
+        product_totals[product_id] = (name, quantity - returned_qty, revenue - credited_revenue)
 
     ranked = sorted(product_totals.items(), key=lambda entry: (-entry[1][2], entry[0]))
     top_products = [
