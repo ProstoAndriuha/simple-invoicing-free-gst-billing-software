@@ -15,7 +15,9 @@ vi.mock('../api/client', () => ({
   getApiErrorMessage: vi.fn((_e: unknown, fallback: string) => fallback),
 }));
 
-import CreateInvoiceModal from './CreateInvoiceModal';
+import CreateInvoiceModal, { adoptProductIntoList } from './CreateInvoiceModal';
+import { computeLineTotal } from '../utils/invoiceTotals';
+import type { Product } from '../types/api';
 
 function render() {
   return renderToStaticMarkup(
@@ -86,5 +88,58 @@ describe('CreateInvoiceModal last-bill wiring (issue 1524)', () => {
 
   test('the prefilled state is what the saved payload carries, for sales only', () => {
     expect(source).toContain("place_of_supply: voucherType === 'sales' ? (placeOfSupply || null) : null");
+  });
+});
+
+describe('CreateInvoiceModal adopts picked items past the first 500 (issue 1636)', () => {
+  const loaded: Product[] = [
+    {
+      id: 1,
+      sku: 'SKU-1',
+      name: 'First Item',
+      price: 100,
+      gst_rate: 5,
+      unit: 'Pieces',
+      allow_decimal: false,
+      track_serials: false,
+    } as Product,
+  ];
+  const lateItem: Product = {
+    id: 510,
+    sku: 'SKU-510',
+    name: 'Zzz Late item',
+    price: 1000,
+    gst_rate: 18,
+    unit: 'Pieces',
+    allow_decimal: false,
+    track_serials: true,
+  } as Product;
+
+  test('adds a searched product past the first 500 so its price, GST, and total resolve', () => {
+    const next = adoptProductIntoList(loaded, lateItem);
+    expect(next).toHaveLength(2);
+    const picked = next.find((p) => p.id === 510);
+    expect(picked).toBeDefined();
+
+    const { lineTotal, taxAmount } = computeLineTotal({
+      unitPrice: picked!.price,
+      quantity: 1,
+      gstRate: picked!.gst_rate,
+      taxInclusive: false,
+      discountType: 'none',
+      discountValue: 0,
+      interstateSupply: false,
+    });
+    expect(taxAmount).toBe(180);
+    expect(lineTotal).toBe(1180);
+    expect(picked!.track_serials).toBe(true);
+  });
+
+  test('keeps the same list reference when the product is already loaded', () => {
+    expect(adoptProductIntoList(loaded, loaded[0])).toBe(loaded);
+  });
+
+  test('pickItem adopts the picked product in CreateInvoiceModal', () => {
+    expect(source).toMatch(/function pickItem\([^)]*\)\s*\{[\s\S]*?adoptProduct\(product\);/);
   });
 });

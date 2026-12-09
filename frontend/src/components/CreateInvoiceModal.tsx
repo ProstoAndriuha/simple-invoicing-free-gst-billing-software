@@ -47,6 +47,10 @@ function createItem(id: number, productId = '', unitPrice = ''): ModalInvoiceFor
   return { id, productId, quantity: '1', unit_price: unitPrice, description: '', discount_type: '', discount_value: '', serials: [] };
 }
 
+export function adoptProductIntoList(products: Product[], product: Product): Product[] {
+  return products.some((entry) => entry.id === product.id) ? products : [...products, product];
+}
+
 type CreateInvoiceModalProps = {
   /** Pre-selected ledger ID (used when opened from ledger view) */
   preselectedLedgerId?: number;
@@ -234,6 +238,10 @@ export default function CreateInvoiceModal({
     setItems((c) => c.map((i) => (i.id === id ? { ...i, [key]: value, ...(key === 'productId' ? { serials: [] } : {}) } : i)));
   }
 
+  function adoptProduct(product: Product) {
+    setProducts((current) => adoptProductIntoList(current, product));
+  }
+
   /**
    * An item put on a line. Picked from the list it takes the catalogue price;
    * picked by the box (Escape, or a name typed and left), a typed price stays.
@@ -241,6 +249,9 @@ export default function CreateInvoiceModal({
    * typed over and now back (#1374).
    */
   function pickItem(id: number, product: Product, how: 'list' | 'typed') {
+    // Search can return a product past the first 500; adopt it so totals,
+    // GST, unit, decimals, and serials resolve like any loaded item (#1636).
+    adoptProduct(product);
     setItems((c) => c.map((i) => (i.id === id
       ? {
         ...i,
