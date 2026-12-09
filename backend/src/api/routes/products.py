@@ -43,7 +43,7 @@ from src.schemas.product import (
 from src.api.deps import get_active_company, get_current_user, require_company_role
 from src.api.pagination import MAX_PAGE
 from src.api.search import contains_pattern
-from src.core.csv_safety import csv_text
+from src.core.csv_safety import csv_text, csv_unescape
 from src.core.analytics import distinct_id_for, track
 from src.core.csv_decoding import CsvDecodeError, decode_csv_upload
 from src.core.document_limits import MONEY_STORAGE_CUTOFF, QUANTITY_STORAGE_CUTOFF
@@ -1180,8 +1180,11 @@ def _import_csv_from_content(
             )
             continue
 
-        item_code = values.get("item_code") or values.get("sku") or values.get("item_code")
-        item_name = values.get("item_name") or values.get("name")
+        item_code = csv_unescape(values.get("item_code") or values.get("sku") or "")
+        item_name = csv_unescape(values.get("item_name") or values.get("name") or "")
+        description = csv_unescape(values.get("description") or "")
+        unit = csv_unescape(values.get("unit") or "")
+        hsn_raw = csv_unescape(values.get("hsn_code") or "")
 
         if not item_code:
             errors.append({"row": row_num, "message": "Missing Item Code / SKU"})
@@ -1234,7 +1237,7 @@ def _import_csv_from_content(
             continue
 
         try:
-            hsn_sac = normalize_hsn_sac(values.get("hsn_code"))
+            hsn_sac = normalize_hsn_sac(hsn_raw)
         except ValueError:
             errors.append({"row": row_num, "message": f"Invalid HSN Code for {sku}: must be 4, 6 or 8 digits"})
             continue
@@ -1283,12 +1286,12 @@ def _import_csv_from_content(
                 existing.gst_rate = gst_rate
             if "reorder_level" in headers:
                 existing.reorder_level = reorder_level
-            if values.get("description"):
-                existing.description = values["description"]
+            if description:
+                existing.description = description
             if hsn_sac:
                 existing.hsn_sac = hsn_sac
-            if values.get("unit"):
-                existing.unit = values["unit"]
+            if unit:
+                existing.unit = unit
 
             # Only the tax fields reach the marketplace: a row that changed
             # one of them leaves this product's listings stale (#888).
@@ -1299,7 +1302,7 @@ def _import_csv_from_content(
                     != Decimal(str(old_rate or 0))
                 )
                 or (bool(hsn_sac) and existing.hsn_sac != old_hsn)
-                or (bool(values.get("unit")) and existing.unit != old_unit)
+                or (bool(unit) and existing.unit != old_unit)
             )
             if tax_changed:
                 changed_ids.append(existing.id)
@@ -1341,13 +1344,13 @@ def _import_csv_from_content(
                 company_id=active_company.id,
                 sku=sku,
                 name=item_name,
-                description=values.get("description") or None,
+                description=description or None,
                 hsn_sac=hsn_sac,
                 price=selling_price,
                 purchase_price=purchase_price,
                 gst_rate=gst_rate,
                 reorder_level=reorder_level,
-                unit=values.get("unit") or "Pieces",
+                unit=unit or "Pieces",
             )
             db.add(product)
             db.flush()

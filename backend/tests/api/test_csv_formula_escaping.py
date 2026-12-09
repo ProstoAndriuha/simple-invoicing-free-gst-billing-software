@@ -4,6 +4,7 @@ import csv
 from datetime import datetime
 from io import StringIO
 
+from src.core.csv_safety import csv_text, csv_unescape
 from src.models.buyer import Buyer
 from src.models.company import CompanyProfile
 from src.models.inventory import Inventory
@@ -249,3 +250,49 @@ def test_products_export_csv_escapes_text_cells_and_keeps_numbers(client, db_ses
     assert data_row[8] == "'@8471"
     assert data_row[9] == "'=PCS"
     assert float(data_row[10]) == 18.0 and not data_row[10].startswith("'")
+
+
+def test_csv_unescape_strips_only_formula_escape_quote():
+    for raw in ("=2+3", "+SKU-01", "- desc", "@8471"):
+        assert csv_unescape(csv_text(raw)) == raw
+    assert csv_unescape("'O'Brien") == "'O'Brien"
+    assert csv_unescape("plain") == "plain"
+    assert csv_unescape("") == ""
+
+
+def test_products_export_then_import_round_trip_preserves_formula_led_fields(client, db_session):
+    _seed_formula_data(db_session)
+    # Use a valid 4-digit HSN code so import validation accepts the row.
+    product = db_session.query(Product).filter(Product.id == 1).one()
+    product.hsn_sac = "8471"
+    db_session.commit()
+
+    export_resp = client.get("/api/products/export-csv")
+    assert export_resp.status_code == 200
+    rows = _parse_csv(export_resp.content)
+    assert rows[1][0] == "'=2+3 Widget"
+    assert rows[1][1] == "'+SKU-01"
+    assert rows[1][7] == "'-desc formula"
+    assert rows[1][9] == "'=PCS"
+
+    import_resp = client.post(
+        "/api/products/import-csv",
+        files={"file": ("products.csv", export_resp.content, "text/csv")},
+    )
+    assert import_resp.status_code == 200
+    body = import_resp.json()
+    assert body["created"] == 0
+    assert body["updated"] == 1
+    assert body["errors"] == []
+
+    db_session.expire_all()
+    products = db_session.query(Product).all()
+    assert len(products) == 1
+    stored = products[0]
+    assert stored.sku == "+SKU-01"
+    assert stored.name == "=2+3 Widget"
+    assert stored.description == "-desc formula"
+    assert stored.unit == "=PCS"
+    assert stored.hsn_sac == "8471"
+    inv = db_session.query(Inventory).filter(Inventory.product_id == stored.id).one()
+    assert float(inv.quantity) == 10.0
