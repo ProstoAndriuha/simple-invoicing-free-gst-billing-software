@@ -72,6 +72,17 @@ function createQuantityKey(invoiceId: number, invoiceItemId: number) {
   return `${invoiceId}:${invoiceItemId}`;
 }
 
+export function clearInvoiceSearchParam(searchParams: URLSearchParams): URLSearchParams {
+  if (!searchParams.has('invoice')) return searchParams;
+  const next = new URLSearchParams(searchParams);
+  next.delete('invoice');
+  return next;
+}
+
+export function preloadedInvoiceIds(invoice: Pick<Invoice, 'id' | 'status'>): number[] {
+  return invoice.status === 'active' ? [invoice.id] : [];
+}
+
 export function nextCreditNoteSearchParams(
   searchParams: URLSearchParams,
   {
@@ -149,8 +160,13 @@ export default function CreditNotesPage() {
 
   const [loadingBootstrap, setLoadingBootstrap] = useState(true);
   const [invoicePreloading, setInvoicePreloading] = useState(Boolean(queryInvoiceId));
+  // Refs let the preload effect read the current direction and update search
+  // params without listing them in its deps (which would re-fetch on URL
+  // updates or manual tab switches).
   const directionRef = useRef(direction);
   directionRef.current = direction;
+  const setSearchParamsRef = useRef(setSearchParams);
+  setSearchParamsRef.current = setSearchParams;
   const [loadingCreditNotes, setLoadingCreditNotes] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -340,17 +356,12 @@ export default function CreditNotesPage() {
           }
           setDirection(nextDirection);
           setSelectedLedgerId(String(invoiceRes.data.ledger_id));
-          setSelectedInvoiceIds([invoiceRes.data.id]);
+          setSelectedInvoiceIds(preloadedInvoiceIds(invoiceRes.data));
         }
       } catch (err) {
         if (!cancelled) {
           setError(getApiErrorMessage(err, 'Unable to preload invoice for credit note creation'));
-          setSearchParams((prev) => {
-            if (!prev.has('invoice')) return prev;
-            const next = new URLSearchParams(prev);
-            next.delete('invoice');
-            return next;
-          }, { replace: true });
+          setSearchParamsRef.current(clearInvoiceSearchParam, { replace: true });
         }
       } finally {
         if (!cancelled) {
@@ -362,7 +373,7 @@ export default function CreditNotesPage() {
     return () => {
       cancelled = true;
     };
-  }, [queryInvoiceId, setSearchParams]);
+  }, [queryInvoiceId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -449,9 +460,10 @@ export default function CreditNotesPage() {
   }, [allInvoices, expectedVoucherType, selectedLedgerId]);
 
   useEffect(() => {
-    // Until the invoices have loaded every selection would look stale, which
-    // dropped the invoice a deep link had just picked.
-    if (!selectedLedgerId || loadingBootstrap) return;
+    // Until both the invoice list and any deep-linked invoice preload have
+    // finished, selections would either look stale or miss pruning once the
+    // list settles (e.g. a cancelled bill).
+    if (!selectedLedgerId || loadingBootstrap || invoicePreloading) return;
 
     setSelectedInvoiceIds((current) => current.filter((invoiceId) =>
       filteredInvoices.some((invoice) => invoice.id === invoiceId)
@@ -474,7 +486,7 @@ export default function CreditNotesPage() {
       );
       return Object.fromEntries(Object.entries(current).filter(([key]) => allowedKeys.has(key)));
     });
-  }, [filteredInvoices, loadingBootstrap, selectedLedgerId]);
+  }, [filteredInvoices, invoicePreloading, loadingBootstrap, selectedLedgerId]);
 
   useEffect(() => {
     const nextParams = nextCreditNoteSearchParams(searchParams, {

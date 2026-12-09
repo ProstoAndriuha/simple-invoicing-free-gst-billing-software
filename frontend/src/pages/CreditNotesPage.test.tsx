@@ -3,7 +3,11 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
-import CreditNotesPage, { nextCreditNoteSearchParams } from './CreditNotesPage';
+import CreditNotesPage, {
+  clearInvoiceSearchParam,
+  nextCreditNoteSearchParams,
+  preloadedInvoiceIds,
+} from './CreditNotesPage';
 import CreditNotesList, { EMPTY_FILTERED, EMPTY_NO_NOTES } from './credit-notes/CreditNotesList';
 import type { CreditNote } from '../types/api';
 
@@ -176,8 +180,6 @@ describe('the line rows validate inline (issue 1089)', () => {
 });
 
 describe('reloading a credit note opened from a bill keeps invoice= (issue 1614)', () => {
-  const source = readFileSync(new URL('./CreditNotesPage.tsx', import.meta.url), 'utf8');
-
   it('does not strip invoice= while the deep-linked invoice is still preloading', () => {
     const params = new URLSearchParams('ledger=3&invoice=5');
     const next = nextCreditNoteSearchParams(params, {
@@ -245,9 +247,34 @@ describe('reloading a credit note opened from a bill keeps invoice= (issue 1614)
     expect(backToOne?.get('invoice')).toBe('6');
   });
 
-  it('starts invoicePreloading from queryInvoiceId, clears it in finally, and strips invoice= on 404', () => {
-    expect(source).toContain('const [invoicePreloading, setInvoicePreloading] = useState(Boolean(queryInvoiceId));');
-    expect(source).toContain("next.delete('invoice');");
-    expect(source).toContain('setInvoicePreloading(false);');
+  it('does not tick a cancelled bill during preload and strips invoice= once preload finishes', () => {
+    const selected = preloadedInvoiceIds({ id: 5, status: 'cancelled' });
+    expect(selected).toEqual([]);
+
+    const params = new URLSearchParams('ledger=3&invoice=5');
+    const next = nextCreditNoteSearchParams(params, {
+      formOpen: true,
+      invoicePreloading: false,
+      selectedLedgerId: '3',
+      selectedInvoiceIds: selected,
+    });
+    expect(next?.get('ledger')).toBe('3');
+    expect(next?.has('invoice')).toBe(false);
+  });
+
+  it('ticks an active bill during preload', () => {
+    expect(preloadedInvoiceIds({ id: 5, status: 'active' })).toEqual([5]);
+  });
+
+  it('strips invoice= on a missing bill both with and without ledger=', () => {
+    const withoutLedger = clearInvoiceSearchParam(new URLSearchParams('invoice=999999'));
+    expect(withoutLedger.toString()).toBe('');
+
+    const withLedger = clearInvoiceSearchParam(new URLSearchParams('ledger=3&invoice=999999'));
+    expect(withLedger.get('ledger')).toBe('3');
+    expect(withLedger.has('invoice')).toBe(false);
+
+    const unchanged = new URLSearchParams('ledger=3');
+    expect(clearInvoiceSearchParam(unchanged)).toBe(unchanged);
   });
 });
