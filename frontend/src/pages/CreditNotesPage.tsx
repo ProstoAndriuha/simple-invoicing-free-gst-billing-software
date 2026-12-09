@@ -72,6 +72,39 @@ function createQuantityKey(invoiceId: number, invoiceItemId: number) {
   return `${invoiceId}:${invoiceItemId}`;
 }
 
+export function nextCreditNoteSearchParams(
+  searchParams: URLSearchParams,
+  {
+    formOpen,
+    invoicePreloading,
+    selectedLedgerId,
+    selectedInvoiceIds,
+  }: {
+    formOpen: boolean;
+    invoicePreloading: boolean;
+    selectedLedgerId: string;
+    selectedInvoiceIds: number[];
+  },
+): URLSearchParams | null {
+  if (!selectedLedgerId || !formOpen || invoicePreloading) return null;
+  const currentLedgerId = searchParams.get('ledger') || '';
+  const currentInvoiceId = searchParams.get('invoice') || '';
+  const nextInvoiceId = selectedInvoiceIds.length === 1 ? String(selectedInvoiceIds[0]) : '';
+
+  if (currentLedgerId === selectedLedgerId && currentInvoiceId === nextInvoiceId) {
+    return null;
+  }
+
+  const nextParams = new URLSearchParams(searchParams);
+  nextParams.set('ledger', selectedLedgerId);
+  if (nextInvoiceId) {
+    nextParams.set('invoice', nextInvoiceId);
+  } else {
+    nextParams.delete('invoice');
+  }
+  return nextParams;
+}
+
 export default function CreditNotesPage() {
   const companyHasInvoice = useCompanyHasInvoice();
   const navigate = useNavigate();
@@ -115,6 +148,9 @@ export default function CreditNotesPage() {
   const [dateError, setDateError] = useState<string | null>(null);
 
   const [loadingBootstrap, setLoadingBootstrap] = useState(true);
+  const [invoicePreloading, setInvoicePreloading] = useState(Boolean(queryInvoiceId));
+  const directionRef = useRef(direction);
+  directionRef.current = direction;
   const [loadingCreditNotes, setLoadingCreditNotes] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -283,7 +319,10 @@ export default function CreditNotesPage() {
   }, [fetchInvoices]);
 
   useEffect(() => {
-    if (!queryInvoiceId) return;
+    if (!queryInvoiceId) {
+      setInvoicePreloading(false);
+      return;
+    }
     let cancelled = false;
 
     (async () => {
@@ -294,13 +333,28 @@ export default function CreditNotesPage() {
         if (invoiceRes.data.ledger_id) {
           // Landing on a purchase invoice should open the Purchase tab, not
           // leave the user on Sales staring at an empty invoice list.
-          setDirection(invoiceRes.data.voucher_type === 'purchase' ? 'inward' : 'outward');
+          const nextDirection: CreditNoteDirection =
+            invoiceRes.data.voucher_type === 'purchase' ? 'inward' : 'outward';
+          if (directionRef.current !== nextDirection) {
+            setLoadingBootstrap(true);
+          }
+          setDirection(nextDirection);
           setSelectedLedgerId(String(invoiceRes.data.ledger_id));
           setSelectedInvoiceIds([invoiceRes.data.id]);
         }
       } catch (err) {
         if (!cancelled) {
           setError(getApiErrorMessage(err, 'Unable to preload invoice for credit note creation'));
+          setSearchParams((prev) => {
+            if (!prev.has('invoice')) return prev;
+            const next = new URLSearchParams(prev);
+            next.delete('invoice');
+            return next;
+          }, { replace: true });
+        }
+      } finally {
+        if (!cancelled) {
+          setInvoicePreloading(false);
         }
       }
     })();
@@ -308,7 +362,7 @@ export default function CreditNotesPage() {
     return () => {
       cancelled = true;
     };
-  }, [queryInvoiceId]);
+  }, [queryInvoiceId, setSearchParams]);
 
   useEffect(() => {
     let cancelled = false;
@@ -423,24 +477,16 @@ export default function CreditNotesPage() {
   }, [filteredInvoices, loadingBootstrap, selectedLedgerId]);
 
   useEffect(() => {
-    if (!selectedLedgerId || !formOpen) return;
-    const currentLedgerId = searchParams.get('ledger') || '';
-    const currentInvoiceId = searchParams.get('invoice') || '';
-    const nextInvoiceId = selectedInvoiceIds.length === 1 ? String(selectedInvoiceIds[0]) : '';
-
-    if (currentLedgerId === selectedLedgerId && currentInvoiceId === nextInvoiceId) {
-      return;
+    const nextParams = nextCreditNoteSearchParams(searchParams, {
+      formOpen,
+      invoicePreloading,
+      selectedLedgerId,
+      selectedInvoiceIds,
+    });
+    if (nextParams) {
+      setSearchParams(nextParams, { replace: true });
     }
-
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.set('ledger', selectedLedgerId);
-    if (nextInvoiceId) {
-      nextParams.set('invoice', nextInvoiceId);
-    } else {
-      nextParams.delete('invoice');
-    }
-    setSearchParams(nextParams, { replace: true });
-  }, [formOpen, searchParams, selectedInvoiceIds, selectedLedgerId, setSearchParams]);
+  }, [formOpen, invoicePreloading, searchParams, selectedInvoiceIds, selectedLedgerId, setSearchParams]);
 
   const selectedInvoiceMap = useMemo(() => new Set(selectedInvoiceIds), [selectedInvoiceIds]);
 

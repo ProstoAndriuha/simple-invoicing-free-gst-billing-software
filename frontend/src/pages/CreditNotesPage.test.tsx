@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
-import CreditNotesPage from './CreditNotesPage';
+import CreditNotesPage, { nextCreditNoteSearchParams } from './CreditNotesPage';
 import CreditNotesList, { EMPTY_FILTERED, EMPTY_NO_NOTES } from './credit-notes/CreditNotesList';
 import type { CreditNote } from '../types/api';
 
@@ -78,7 +78,7 @@ describe('CreditNotesPage', () => {
     expect(renderPage()).not.toContain('credit-note-form-title');
   });
 
-  it.each(['/credit-notes?invoice=5', '/credit-notes?ledger=3'])('opens the form for %s', (entry) => {
+  it.each(['/credit-notes?invoice=5', '/credit-notes?ledger=3', '/credit-notes?ledger=3&invoice=5'])('opens the form for %s', (entry) => {
     const html = renderPage(entry);
     expect(html).toContain('credit-note-form-title');
     expect(html).toContain('modal-panel--credit-note-form');
@@ -172,5 +172,82 @@ describe('the line rows validate inline (issue 1089)', () => {
   it('lays the rows out with the credit-line classes, not inline grid styles', () => {
     expect(source).toContain('className="credit-line"');
     expect(source).not.toContain('gridTemplateColumns');
+  });
+});
+
+describe('reloading a credit note opened from a bill keeps invoice= (issue 1614)', () => {
+  const source = readFileSync(new URL('./CreditNotesPage.tsx', import.meta.url), 'utf8');
+
+  it('does not strip invoice= while the deep-linked invoice is still preloading', () => {
+    const params = new URLSearchParams('ledger=3&invoice=5');
+    const next = nextCreditNoteSearchParams(params, {
+      formOpen: true,
+      invoicePreloading: true,
+      selectedLedgerId: '3',
+      selectedInvoiceIds: [],
+    });
+    expect(next).toBeNull();
+  });
+
+  it('keeps ?ledger=3&invoice=5 unchanged once preload ticks the invoice', () => {
+    const params = new URLSearchParams('ledger=3&invoice=5');
+    const next = nextCreditNoteSearchParams(params, {
+      formOpen: true,
+      invoicePreloading: false,
+      selectedLedgerId: '3',
+      selectedInvoiceIds: [5],
+    });
+    expect(next).toBeNull();
+  });
+
+  it('adds ledger= when opened from an invoice-only link after preload finishes', () => {
+    const params = new URLSearchParams('invoice=5');
+    const next = nextCreditNoteSearchParams(params, {
+      formOpen: true,
+      invoicePreloading: false,
+      selectedLedgerId: '3',
+      selectedInvoiceIds: [5],
+    });
+    expect(next?.get('ledger')).toBe('3');
+    expect(next?.get('invoice')).toBe('5');
+  });
+
+  it('removes invoice= once preload finishes and no bill is ticked (e.g. cancelled bill)', () => {
+    const params = new URLSearchParams('ledger=3&invoice=5');
+    const next = nextCreditNoteSearchParams(params, {
+      formOpen: true,
+      invoicePreloading: false,
+      selectedLedgerId: '3',
+      selectedInvoiceIds: [],
+    });
+    expect(next?.get('ledger')).toBe('3');
+    expect(next?.has('invoice')).toBe(false);
+  });
+
+  it('drops invoice= when two bills are ticked and restores it when back to one', () => {
+    const withOne = new URLSearchParams('ledger=3&invoice=5');
+    const withTwo = nextCreditNoteSearchParams(withOne, {
+      formOpen: true,
+      invoicePreloading: false,
+      selectedLedgerId: '3',
+      selectedInvoiceIds: [5, 6],
+    });
+    expect(withTwo?.get('ledger')).toBe('3');
+    expect(withTwo?.has('invoice')).toBe(false);
+
+    const backToOne = nextCreditNoteSearchParams(withTwo!, {
+      formOpen: true,
+      invoicePreloading: false,
+      selectedLedgerId: '3',
+      selectedInvoiceIds: [6],
+    });
+    expect(backToOne?.get('ledger')).toBe('3');
+    expect(backToOne?.get('invoice')).toBe('6');
+  });
+
+  it('starts invoicePreloading from queryInvoiceId, clears it in finally, and strips invoice= on 404', () => {
+    expect(source).toContain('const [invoicePreloading, setInvoicePreloading] = useState(Boolean(queryInvoiceId));');
+    expect(source).toContain("next.delete('invoice');");
+    expect(source).toContain('setInvoicePreloading(false);');
   });
 });
