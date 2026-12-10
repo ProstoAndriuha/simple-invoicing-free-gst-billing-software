@@ -1393,17 +1393,192 @@ def test_share_page_shows_unpaid_part_paid_and_paid_in_full_states(client, db_se
 
     paid = client.get(f"/s/{token}")
     assert paid.status_code == 200
-    assert "Paid" in paid.text
-    assert 'class="recap-badge recap-badge--paid"' in paid.text
+    assert '<span class="recap-badge recap-badge--paid">&#10003; Paid</span>' in paid.text
+    assert "<dt>Paid</dt><dd>₹1,000.00</dd>" in paid.text
     assert "Balance due" not in paid.text
     assert "Paid in full on 09 Dec 2026. Nothing more to pay." in paid.text
     assert "Pay ₹" not in paid.text
     assert "alpha@upi" not in paid.text
     assert "Download PDF" in paid.text
 
-    # 4. Cancelled bill still shows unavailable page.
+    # 4. Cancelling the second receipt reverts the page to Part paid.
+    p2.status = "cancelled"
+    db_session.commit()
+    reverted = client.get(f"/s/{token}")
+    assert reverted.status_code == 200
+    assert '<span class="recap-badge recap-badge--partial">Part paid</span>' in reverted.text
+    assert "<dt>Paid</dt><dd>₹600.00</dd>" in reverted.text
+    assert '<dt>Balance due</dt><dd class="figure">₹400.00</dd>' in reverted.text
+    assert "Pay ₹400.00 by UPI" in reverted.text
+    assert "Paid in full" not in reverted.text
+
+    # 5. Cancelled bill still shows unavailable page.
     invoice.status = "cancelled"
     db_session.commit()
     cancelled = client.get(f"/s/{token}")
     assert cancelled.status_code == 404
     assert "no longer available" in cancelled.text
+
+
+def test_share_page_credit_note_only_shows_nothing_more_to_pay_without_paid_badge(client, db_session):
+    """A bill cleared solely by a credit note has no cash received: no Paid badge,
+    no Paid ₹0.00 row, no UPI button, only 'Nothing more to pay.'."""
+    company = _company(db_session, "Alpha CN")
+    company.show_upi_pay_button = True
+    db_session.commit()
+    _bank_account(db_session, company, vpa="alphacn@upi")
+
+    ledger = _ledger(db_session, company, name="CN Customer")
+    invoice = _invoice(db_session, company, ledger, number="INV-CN-ONLY")
+    invoice.total_amount = Decimal("1000.00")
+    db_session.commit()
+
+    cn = _credit_note(db_session, company, ledger, invoice)
+    cn.total_amount = Decimal("1000.00")
+    cn.items[0].line_total = Decimal("1000.00")
+    db_session.commit()
+
+    token = _create_link(client, company, "invoice", invoice.id).json()["token"]
+    resp = client.get(f"/s/{token}")
+    assert resp.status_code == 200
+    assert 'class="recap-badge' not in resp.text
+    assert "<dt>Paid</dt>" not in resp.text
+    assert "Paid ₹0.00" not in resp.text
+    assert "Paid in full" not in resp.text
+    assert "Nothing more to pay." in resp.text
+    assert "₹1,000.00" in resp.text
+    assert "Pay ₹" not in resp.text
+
+
+def test_share_page_credit_note_plus_payment_omits_settled_date(client, db_session):
+    """When a credit note plus a cash receipt clear a bill, show the Paid badge
+    and cash paid amount, but omit the receipt date so it cannot be misleading."""
+    company = _company(db_session, "Alpha Mix")
+    company.show_upi_pay_button = True
+    db_session.commit()
+    _bank_account(db_session, company, vpa="alphamix@upi")
+
+    ledger = _ledger(db_session, company, name="Mix Customer")
+    invoice = _invoice(db_session, company, ledger, number="INV-CN-PAY")
+    invoice.total_amount = Decimal("1000.00")
+    db_session.commit()
+
+    p = Payment(
+        company_id=company.id,
+        ledger_id=ledger.id,
+        created_by=_user(db_session).id,
+        voucher_type="receipt",
+        payment_number="REC-MIX",
+        date=datetime(2026, 12, 1),
+        amount=Decimal("600.00"),
+        status="active",
+    )
+    db_session.add(p)
+    db_session.flush()
+    db_session.add(PaymentInvoiceAllocation(
+        payment_id=p.id, invoice_id=invoice.id, allocated_amount=Decimal("600.00"),
+    ))
+    cn = _credit_note(db_session, company, ledger, invoice)
+    cn.total_amount = Decimal("400.00")
+    cn.items[0].line_total = Decimal("400.00")
+    db_session.commit()
+
+    token = _create_link(client, company, "invoice", invoice.id).json()["token"]
+    resp = client.get(f"/s/{token}")
+    assert resp.status_code == 200
+    assert '<span class="recap-badge recap-badge--paid">&#10003; Paid</span>' in resp.text
+    assert "<dt>Paid</dt><dd>₹600.00</dd>" in resp.text
+    assert "Balance due" not in resp.text
+    assert "Paid in full. Nothing more to pay." in resp.text
+    assert "01 Dec 2026" not in resp.text
+    assert "Pay ₹" not in resp.text
+
+
+def test_share_page_tds_only_hides_paid_badge_and_rows(client, db_session):
+    """TDS without cash received never shows 'Part paid' / 'Paid ₹0.00'."""
+    company = _company(db_session, "Alpha TDS")
+    company.show_upi_pay_button = True
+    db_session.commit()
+    _bank_account(db_session, company, vpa="alphatds@upi")
+
+    ledger = _ledger(db_session, company, name="TDS Customer")
+    invoice = _invoice(db_session, company, ledger, number="INV-TDS")
+    invoice.total_amount = Decimal("1000.00")
+    db_session.commit()
+
+    p = Payment(
+        company_id=company.id,
+        ledger_id=ledger.id,
+        created_by=_user(db_session).id,
+        voucher_type="receipt",
+        payment_number="REC-TDS",
+        date=datetime(2026, 12, 5),
+        amount=Decimal("0.00"),
+        status="active",
+    )
+    db_session.add(p)
+    db_session.flush()
+    alloc = PaymentInvoiceAllocation(
+        payment_id=p.id,
+        invoice_id=invoice.id,
+        allocated_amount=Decimal("0.00"),
+        tds_amount=Decimal("100.00"),
+    )
+    db_session.add(alloc)
+    db_session.commit()
+
+    token = _create_link(client, company, "invoice", invoice.id).json()["token"]
+    # Partial TDS only: behaves like an unpaid bill (no badge, no Paid ₹0.00).
+    partial_tds = client.get(f"/s/{token}")
+    assert partial_tds.status_code == 200
+    assert 'class="recap-badge' not in partial_tds.text
+    assert "<dt>Paid</dt>" not in partial_tds.text
+    assert "Paid ₹0.00" not in partial_tds.text
+    assert "Pay ₹900.00 by UPI" in partial_tds.text
+
+    # Full TDS with no cash: still no badge, no Paid row, no Paid in full.
+    alloc.tds_amount = Decimal("1000.00")
+    db_session.commit()
+    full_tds = client.get(f"/s/{token}")
+    assert full_tds.status_code == 200
+    assert 'class="recap-badge' not in full_tds.text
+    assert "<dt>Paid</dt>" not in full_tds.text
+    assert "Paid in full" not in full_tds.text
+    assert "Pay ₹" not in full_tds.text
+
+
+def test_share_page_purchase_invoice_stays_unchanged(client, db_session):
+    """Purchase invoices never get payment badges, Paid rows, or UPI buttons."""
+    company = _company(db_session, "Alpha Purchase")
+    ledger = _ledger(db_session, company, name="Supplier Co")
+    invoice = _invoice(db_session, company, ledger, number="PINV-1")
+    invoice.voucher_type = "purchase"
+    invoice.total_amount = Decimal("1000.00")
+    db_session.commit()
+
+    p = Payment(
+        company_id=company.id,
+        ledger_id=ledger.id,
+        created_by=_user(db_session).id,
+        voucher_type="payment",
+        payment_number="PAY-1",
+        date=datetime(2026, 12, 5),
+        amount=Decimal("600.00"),
+        status="active",
+    )
+    db_session.add(p)
+    db_session.flush()
+    db_session.add(PaymentInvoiceAllocation(
+        payment_id=p.id, invoice_id=invoice.id, allocated_amount=Decimal("600.00"),
+    ))
+    db_session.commit()
+
+    token = _create_link(client, company, "invoice", invoice.id).json()["token"]
+    resp = client.get(f"/s/{token}")
+    assert resp.status_code == 200
+    assert "Purchase Invoice PINV-1" in resp.text
+    assert 'class="recap-badge' not in resp.text
+    assert "<dt>Paid</dt>" not in resp.text
+    assert "Balance due" not in resp.text
+    assert "Paid in full" not in resp.text
+    assert "Pay ₹" not in resp.text
