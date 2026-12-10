@@ -245,9 +245,19 @@
     background: var(--lime); box-shadow: 0 0 0 3px rgba(156,235,10,.18);
   }
   .recap-doc {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
     margin: 0 0 10px; font-size: 20px; font-weight: 700; letter-spacing: -0.025em;
     line-height: 1.2; color: var(--brand-ink); word-break: break-word;
   }
+  .recap-badge {
+    flex: none; display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 9px; border-radius: 999px;
+    font-size: 11px; font-weight: 700; letter-spacing: 0.01em;
+    color: var(--brand-ink); background: rgba(24,19,17,.88);
+    white-space: nowrap;
+  }
+  .recap-badge--paid { border: 1px solid rgba(156,235,10,.26); }
+  .recap-badge--partial { border: 1px solid rgba(252,251,248,.18); }
   /* Flex-wrapped rather than a grid with a minimum column width: that minimum put
      each figure on its own line on a phone, spending most of a screen before the
      payment block had even started. These sit side by side and wrap only when the
@@ -255,6 +265,7 @@
   .recap-rows {
     display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0;
   }
+  .recap-rows + .recap-rows { margin-top: 10px; }
   .recap-rows > div { max-width: 100%; }
   .recap-rows dt {
     /* Mono for the captions, the way the site sets its technical labels. */
@@ -468,7 +479,14 @@
       <p class="recap-label">
         <span class="dot"></span>{% if summary.company_name %}Shared by {{ summary.company_name }}{% else %}Shared document{% endif %}
       </p>
-      <p class="recap-doc">{{ summary.title }}</p>
+      <p class="recap-doc">
+        <span>{{ summary.title }}</span>
+        {% if summary.payment_state == 'paid' %}
+        <span class="recap-badge recap-badge--paid">&#10003; Paid</span>
+        {% elif summary.payment_state == 'partial' %}
+        <span class="recap-badge recap-badge--partial">Part paid</span>
+        {% endif %}
+      </p>
       {% if summary.report %}
       {% set report = summary.report %}
       {# A shared Sales by person report: plain text only. Bill numbers and customer
@@ -521,8 +539,19 @@
         {% if summary.date_label %}
         <div><dt>{{ date_label_caption }}</dt><dd>{{ summary.date_label }}</dd></div>
         {% endif %}
+        {% if summary.payment_state not in ('partial', 'paid') %}
         <div><dt>{{ amount_caption }}</dt><dd class="figure">{{ summary.amount_label }}</dd></div>
+        {% endif %}
       </dl>
+      {% if summary.payment_state in ('partial', 'paid') %}
+      <dl class="recap-rows">
+        <div><dt>{{ amount_caption }}</dt><dd>{{ summary.amount_label }}</dd></div>
+        <div><dt>Paid</dt><dd>{{ summary.paid_label }}</dd></div>
+        {% if summary.balance_label %}
+        <div><dt>Balance due</dt><dd class="figure">{{ summary.balance_label }}</dd></div>
+        {% endif %}
+      </dl>
+      {% endif %}
       {% if summary.status_notice %}<p class="recap-note">{{ summary.status_notice }}</p>{% endif %}
       {% if summary.document_note %}<p class="recap-note">{{ summary.document_note }}</p>{% endif %}
       {% if summary.upi_qr_data_uri %}

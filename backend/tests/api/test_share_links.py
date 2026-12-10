@@ -1320,3 +1320,90 @@ def test_cannot_mint_a_link_for_another_companys_credit_note(client, db_session)
 
     assert _create_link(client, alpha, "credit_note", credit_note.id).status_code == 404
     assert client.get(f"/api/credit-notes/{credit_note.id}/pdf", headers=_headers(alpha)).status_code == 404
+
+
+def test_share_page_shows_unpaid_part_paid_and_paid_in_full_states(client, db_session):
+    """Issue #1656: public sales invoice share page shows unpaid unchanged,
+    Part paid with Total/Paid/Balance due, and Paid with Paid in full date."""
+    company = _company(db_session, "Alpha Ltd")
+    company.show_upi_pay_button = True
+    db_session.commit()
+    _bank_account(db_session, company, vpa="alpha@upi")
+
+    ledger = _ledger(db_session, company, name="Asha Demo Traders")
+    invoice = _invoice(db_session, company, ledger, number="INV-1656")
+    invoice.total_amount = Decimal("1000.00")
+    db_session.commit()
+    token = _create_link(client, company, "invoice", invoice.id).json()["token"]
+
+    # 1. Unpaid: no badge, Total only, Pay ₹1,000.00 by UPI.
+    unpaid = client.get(f"/s/{token}")
+    assert unpaid.status_code == 200
+    assert "Part paid" not in unpaid.text
+    assert 'class="recap-badge recap-badge--paid"' not in unpaid.text
+    assert "Balance due" not in unpaid.text
+    assert "Paid in full" not in unpaid.text
+    assert "Pay ₹1,000.00 by UPI" in unpaid.text
+
+    # 2. Part paid (₹600 of ₹1,000): Part paid badge, Total/Paid/Balance due, Pay ₹400.00 by UPI.
+    p1 = Payment(
+        company_id=company.id,
+        ledger_id=ledger.id,
+        created_by=_user(db_session).id,
+        voucher_type="receipt",
+        payment_number="REC-1",
+        date=datetime(2026, 12, 5),
+        amount=Decimal("600.00"),
+        status="active",
+    )
+    db_session.add(p1)
+    db_session.flush()
+    db_session.add(PaymentInvoiceAllocation(
+        payment_id=p1.id, invoice_id=invoice.id, allocated_amount=Decimal("600.00"),
+    ))
+    db_session.commit()
+
+    partial = client.get(f"/s/{token}")
+    assert partial.status_code == 200
+    assert "Part paid" in partial.text
+    assert "₹1,000.00" in partial.text
+    assert "₹600.00" in partial.text
+    assert "Balance due" in partial.text
+    assert "₹400.00" in partial.text
+    assert "Pay ₹400.00 by UPI" in partial.text
+    assert "Paid in full" not in partial.text
+
+    # 3. Paid in full (remaining ₹400 on 09 Dec 2026): Paid badge, Total/Paid, Paid in full line, no UPI.
+    p2 = Payment(
+        company_id=company.id,
+        ledger_id=ledger.id,
+        created_by=_user(db_session).id,
+        voucher_type="receipt",
+        payment_number="REC-2",
+        date=datetime(2026, 12, 9),
+        amount=Decimal("400.00"),
+        status="active",
+    )
+    db_session.add(p2)
+    db_session.flush()
+    db_session.add(PaymentInvoiceAllocation(
+        payment_id=p2.id, invoice_id=invoice.id, allocated_amount=Decimal("400.00"),
+    ))
+    db_session.commit()
+
+    paid = client.get(f"/s/{token}")
+    assert paid.status_code == 200
+    assert "Paid" in paid.text
+    assert 'class="recap-badge recap-badge--paid"' in paid.text
+    assert "Balance due" not in paid.text
+    assert "Paid in full on 09 Dec 2026. Nothing more to pay." in paid.text
+    assert "Pay ₹" not in paid.text
+    assert "alpha@upi" not in paid.text
+    assert "Download PDF" in paid.text
+
+    # 4. Cancelled bill still shows unavailable page.
+    invoice.status = "cancelled"
+    db_session.commit()
+    cancelled = client.get(f"/s/{token}")
+    assert cancelled.status_code == 404
+    assert "no longer available" in cancelled.text

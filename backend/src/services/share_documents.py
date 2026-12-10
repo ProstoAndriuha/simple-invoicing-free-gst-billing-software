@@ -750,6 +750,11 @@ class ShareSummary:
     report: dict | None = None
     og_title: str | None = None
     og_description: str | None = None
+    # Sales invoice payment breakdown (#1656): shown on the public share card
+    # only when the invoice has payments (partial or paid in full).
+    payment_state: str | None = None
+    paid_label: str | None = None
+    balance_label: str | None = None
 
 
 def _upi_fields(payment: UpiPaymentRequest | None, currency: str, *, with_button: bool = False) -> dict:
@@ -836,6 +841,34 @@ def build_share_summary(db: Session, link: ShareLink) -> ShareSummary | None:
             invoice_currency,
             with_button=with_upi_button,
         )
+        payment_state: str | None = None
+        paid_label: str | None = None
+        balance_label: str | None = None
+        status_notice: str | None = None
+        if invoice.voucher_type == "sales" and invoice.status != "cancelled":
+            pay_summary = build_invoice_payment_summaries(db, [invoice]).get(invoice.id)
+            if pay_summary is not None and pay_summary.payment_status == "partial":
+                payment_state = "partial"
+                paid_label = _fmt_currency(float(pay_summary.paid_amount), invoice_currency)
+                balance_label = _fmt_currency(float(pay_summary.outstanding_amount), invoice_currency)
+            elif pay_summary is not None and pay_summary.payment_status == "paid":
+                payment_state = "paid"
+                paid_label = _fmt_currency(float(pay_summary.paid_amount), invoice_currency)
+                last_paid_at = (
+                    db.query(func.max(Payment.date))
+                    .join(PaymentInvoiceAllocation, PaymentInvoiceAllocation.payment_id == Payment.id)
+                    .filter(
+                        PaymentInvoiceAllocation.invoice_id == invoice.id,
+                        Payment.status == "active",
+                    )
+                    .scalar()
+                )
+                paid_on = _fmt_date(last_paid_at)
+                status_notice = (
+                    f"Paid in full on {paid_on}. Nothing more to pay."
+                    if paid_on
+                    else "Paid in full. Nothing more to pay."
+                )
         return ShareSummary(
             title=f"{label} {number}",
             party_name=invoice.ledger_name or (invoice.ledger.name if invoice.ledger else ""),
@@ -848,6 +881,10 @@ def build_share_summary(db: Session, link: ShareLink) -> ShareSummary | None:
             available=invoice.status != "cancelled",
             logo_data=invoice.company_logo_data or logo_data,
             logo_mime_type=invoice.company_logo_mime_type or logo_mime_type,
+            status_notice=status_notice,
+            payment_state=payment_state,
+            paid_label=paid_label,
+            balance_label=balance_label,
             **upi,
         )
 
