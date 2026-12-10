@@ -21,6 +21,168 @@ function formatSize(bytes: number) {
 // also what retention prunes on, so the list says which is which.
 const AUTO_BACKUP_PREFIX = 'autobackup_';
 
+export function compatibilityMessage(preflight: BackupPreflightResponse): string {
+  if (
+    !preflight.valid ||
+    preflight.compatibility === 'newer_than_app' ||
+    preflight.compatibility === 'diverged'
+  ) {
+    return "This backup can't be restored here.";
+  }
+  switch (preflight.compatibility) {
+    case 'exact':
+      return 'This backup matches this version of the app.';
+    case 'requires_migration':
+      return 'This backup is from an older version of the app. It will be brought up to date after it is restored.';
+    case 'database_behind':
+      return "This server's data is behind the app. This backup matches the app and will replace it.";
+    default:
+      return 'This backup can be restored here.';
+  }
+}
+
+export type RestoreBackupCardProps = {
+  selectedFile: File | null;
+  preflight: BackupPreflightResponse | null;
+  confirmText: string;
+  canRestore: boolean;
+  restoring: boolean;
+  onSelectFile: (file: File | null) => void;
+  onPreflight: () => void;
+  onConfirmTextChange: (value: string) => void;
+  onRestore: () => void;
+};
+
+export function RestoreBackupCard({
+  selectedFile,
+  preflight,
+  confirmText,
+  canRestore,
+  restoring,
+  onSelectFile,
+  onPreflight,
+  onConfirmTextChange,
+  onRestore,
+}: RestoreBackupCardProps) {
+  const backupDateLabel = preflight?.backup_created_at
+    ? formatDateTime(preflight.backup_created_at)
+    : 'the backup';
+
+  return (
+    <article className="panel stack">
+      <div className="panel__header">
+        <div>
+          <p className="eyebrow">Restore</p>
+          <h2 className="nav-panel__title">Restore from backup archive</h2>
+        </div>
+      </div>
+
+      <div className="field">
+        <label htmlFor="restore-file">Encrypted backup (.enc)</label>
+        <input
+          id="restore-file"
+          className="input"
+          type="file"
+          accept=".enc"
+          onChange={(e) => {
+            const file = e.target.files?.[0] || null;
+            onSelectFile(file);
+          }}
+        />
+        <small className="field-hint">Upload only the encrypted .enc backup downloaded from this app.</small>
+      </div>
+
+      <div className="button-row">
+        <button
+          type="button"
+          className="button button--secondary"
+          disabled={!selectedFile || restoring}
+          onClick={onPreflight}
+        >
+          Check compatibility
+        </button>
+      </div>
+
+      {preflight ? (
+        <div className="summary-box">
+          <p className="eyebrow">Backup check</p>
+          <p className="summary-box__value" style={{ fontSize: '1rem' }}>
+            {compatibilityMessage(preflight)}
+          </p>
+          {!preflight.valid && preflight.reason ? (
+            <p className="muted-text">{preflight.reason}</p>
+          ) : null}
+          {preflight.backup_created_at ? (
+            <p className="muted-text">Backup made: {formatDateTime(preflight.backup_created_at)}</p>
+          ) : null}
+          {preflight.backup_migration_head || preflight.current_migration_head ? (
+            <details className="muted-text" style={{ marginTop: '8px' }}>
+              <summary style={{ cursor: 'pointer' }}>Details</summary>
+              <div style={{ marginTop: '6px', overflowWrap: 'anywhere' }}>
+                {preflight.backup_migration_head ? (
+                  <p className="muted-text" style={{ margin: '2px 0' }}>
+                    Backup version: {preflight.backup_migration_head}
+                  </p>
+                ) : null}
+                {preflight.current_migration_head ? (
+                  <p className="muted-text" style={{ margin: '2px 0' }}>
+                    App version: {preflight.current_migration_head}
+                  </p>
+                ) : null}
+              </div>
+            </details>
+          ) : null}
+        </div>
+      ) : null}
+
+      {preflight?.valid ? (
+        <div className="form-error" role="alert">
+          <p style={{ margin: '0 0 8px', fontWeight: 700, fontSize: '1rem' }}>
+            Restore replaces everything
+          </p>
+          <ul style={{ margin: 0, paddingLeft: '18px', listStyleType: 'disc', display: 'grid', gap: '4px' }}>
+            <li>
+              Every company, user, bill and payment on this server is replaced with the copy from{' '}
+              {backupDateLabel}.
+            </li>
+            <li>
+              Anything made after {backupDateLabel} is lost, and people who joined after it can no
+              longer sign in.
+            </li>
+            <li>This cannot be undone.</li>
+            <li>
+              Want to keep today&apos;s data? Tap <strong>Create backup</strong> at the top of this
+              page, then <strong>Download</strong>, before you restore.
+            </li>
+          </ul>
+        </div>
+      ) : null}
+
+      <div className="field">
+        <label htmlFor="restore-confirm">Type RESTORE to confirm</label>
+        <input
+          id="restore-confirm"
+          className="input"
+          value={confirmText}
+          onChange={(e) => onConfirmTextChange(e.target.value)}
+          placeholder="RESTORE"
+        />
+      </div>
+
+      <div className="button-row">
+        <button
+          type="button"
+          className="button button--danger"
+          disabled={!canRestore || restoring}
+          onClick={onRestore}
+        >
+          {restoring ? 'Replacing all data...' : 'Replace all data with this backup'}
+        </button>
+      </div>
+    </article>
+  );
+}
+
 export default function BackupsPage() {
   const [items, setItems] = useState<BackupSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -324,9 +486,6 @@ export default function BackupsPage() {
                       {formatDateTime(item.created_at)} · {formatSize(item.size_bytes)} ·{' '}
                       {item.file_name.startsWith(AUTO_BACKUP_PREFIX) ? 'Automatic' : 'Manual'}
                     </span>
-                    {item.migration_head ? (
-                      <span className="table-subtext">Migration head: {item.migration_head}</span>
-                    ) : null}
                   </div>
                   <div className="table-row__actions">
                     <button className="button button--ghost" onClick={() => void handleDownload(item.file_name)}>
@@ -339,82 +498,20 @@ export default function BackupsPage() {
           )}
         </article>
 
-        <article className="panel stack">
-          <div className="panel__header">
-            <div>
-              <p className="eyebrow">Restore</p>
-              <h2 className="nav-panel__title">Restore from backup archive</h2>
-            </div>
-          </div>
-
-          <div className="field">
-            <label htmlFor="restore-file">Encrypted backup (.enc)</label>
-            <input
-              id="restore-file"
-              className="input"
-              type="file"
-              accept=".enc"
-              onChange={(e) => {
-                const file = e.target.files?.[0] || null;
-                setSelectedFile(file);
-                setPreflight(null);
-              }}
-            />
-            <small className="field-hint">Upload only the encrypted .enc backup downloaded from this app.</small>
-          </div>
-
-          <div className="button-row">
-            <button
-              type="button"
-              className="button button--secondary"
-              disabled={!selectedFile || restoring}
-              onClick={() => void handlePreflight()}
-            >
-              Check compatibility
-            </button>
-          </div>
-
-          {preflight ? (
-            <div className="summary-box">
-              <p className="eyebrow">Preflight result</p>
-              <p className="summary-box__value" style={{ fontSize: '1rem' }}>
-                {preflight.compatibility}
-              </p>
-              {preflight.reason ? <p className="muted-text">{preflight.reason}</p> : null}
-              {preflight.backup_created_at ? (
-                <p className="muted-text">Backup created: {formatDateTime(preflight.backup_created_at)}</p>
-              ) : null}
-              {preflight.backup_migration_head ? (
-                <p className="muted-text">Backup migration head: {preflight.backup_migration_head}</p>
-              ) : null}
-              {preflight.current_migration_head ? (
-                <p className="muted-text">Current migration head: {preflight.current_migration_head}</p>
-              ) : null}
-            </div>
-          ) : null}
-
-          <div className="field">
-            <label htmlFor="restore-confirm">Type RESTORE to confirm</label>
-            <input
-              id="restore-confirm"
-              className="input"
-              value={confirmText}
-              onChange={(e) => setConfirmText(e.target.value)}
-              placeholder="RESTORE"
-            />
-          </div>
-
-          <div className="button-row">
-            <button
-              type="button"
-              className="button button--danger"
-              disabled={!canRestore || restoring}
-              onClick={() => void handleRestore()}
-            >
-              {restoring ? 'Restoring...' : 'Restore backup'}
-            </button>
-          </div>
-        </article>
+        <RestoreBackupCard
+          selectedFile={selectedFile}
+          preflight={preflight}
+          confirmText={confirmText}
+          canRestore={canRestore}
+          restoring={restoring}
+          onSelectFile={(file) => {
+            setSelectedFile(file);
+            setPreflight(null);
+          }}
+          onPreflight={() => void handlePreflight()}
+          onConfirmTextChange={setConfirmText}
+          onRestore={() => void handleRestore()}
+        />
       </section>
     </div>
   );
