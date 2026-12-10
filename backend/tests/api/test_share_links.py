@@ -1487,11 +1487,77 @@ def test_share_page_credit_note_plus_payment_omits_settled_date(client, db_sessi
     resp = client.get(f"/s/{token}")
     assert resp.status_code == 200
     assert '<span class="recap-badge recap-badge--paid">&#10003; Paid</span>' in resp.text
+    assert "<dt>Total</dt><dd>₹1,000.00</dd>" in resp.text
+    assert "<dt>Credit note</dt><dd>\u2212₹400.00</dd>" in resp.text
     assert "<dt>Paid</dt><dd>₹600.00</dd>" in resp.text
+    assert "TDS deducted" not in resp.text
     assert "Balance due" not in resp.text
     assert "Paid in full. Nothing more to pay." in resp.text
     assert "01 Dec 2026" not in resp.text
     assert "Pay ₹" not in resp.text
+
+
+def test_share_page_credit_note_and_tds_partial_payment_add_up(client, db_session):
+    """When a credit note or TDS settles part of a partly paid bill, show their
+    rows between Total and Paid so Total, deductions, Paid, and Balance due add up."""
+    company = _company(db_session, "Alpha Part Mix")
+    company.show_upi_pay_button = True
+    db_session.commit()
+    _bank_account(db_session, company, vpa="alphapart@upi")
+
+    ledger = _ledger(db_session, company, name="Part Mix Customer")
+    invoice = _invoice(db_session, company, ledger, number="INV-CN-PART")
+    invoice.total_amount = Decimal("1000.00")
+    db_session.commit()
+
+    p = Payment(
+        company_id=company.id,
+        ledger_id=ledger.id,
+        created_by=_user(db_session).id,
+        voucher_type="receipt",
+        payment_number="REC-PART-MIX",
+        date=datetime(2026, 12, 2),
+        amount=Decimal("300.00"),
+        status="active",
+    )
+    db_session.add(p)
+    db_session.flush()
+    alloc = PaymentInvoiceAllocation(
+        payment_id=p.id, invoice_id=invoice.id, allocated_amount=Decimal("300.00"),
+    )
+    db_session.add(alloc)
+    cn = _credit_note(db_session, company, ledger, invoice)
+    cn.total_amount = Decimal("200.00")
+    cn.items[0].line_total = Decimal("200.00")
+    db_session.commit()
+
+    token = _create_link(client, company, "invoice", invoice.id).json()["token"]
+    resp = client.get(f"/s/{token}")
+    assert resp.status_code == 200
+    assert '<span class="recap-badge recap-badge--partial">Part paid</span>' in resp.text
+    assert "<dt>Total</dt><dd>₹1,000.00</dd>" in resp.text
+    assert "<dt>Credit note</dt><dd>\u2212₹200.00</dd>" in resp.text
+    assert "<dt>Paid</dt><dd>₹300.00</dd>" in resp.text
+    assert '<dt>Balance due</dt><dd class="figure">₹500.00</dd>' in resp.text
+    assert "TDS deducted" not in resp.text
+    assert resp.text.index("<dt>Total</dt>") < resp.text.index("<dt>Credit note</dt>") < resp.text.index("<dt>Paid</dt>") < resp.text.index("<dt>Balance due</dt>")
+
+    # Add TDS deducted as well: all 5 rows appear in order Total, Credit note, TDS deducted, Paid, Balance due.
+    alloc.tds_amount = Decimal("100.00")
+    db_session.commit()
+    resp_tds = client.get(f"/s/{token}")
+    assert resp_tds.status_code == 200
+    assert "<dt>Credit note</dt><dd>\u2212₹200.00</dd>" in resp_tds.text
+    assert "<dt>TDS deducted</dt><dd>\u2212₹100.00</dd>" in resp_tds.text
+    assert "<dt>Paid</dt><dd>₹300.00</dd>" in resp_tds.text
+    assert '<dt>Balance due</dt><dd class="figure">₹400.00</dd>' in resp_tds.text
+    assert (
+        resp_tds.text.index("<dt>Total</dt>")
+        < resp_tds.text.index("<dt>Credit note</dt>")
+        < resp_tds.text.index("<dt>TDS deducted</dt>")
+        < resp_tds.text.index("<dt>Paid</dt>")
+        < resp_tds.text.index("<dt>Balance due</dt>")
+    )
 
 
 def test_share_page_tds_only_hides_paid_badge_and_rows(client, db_session):

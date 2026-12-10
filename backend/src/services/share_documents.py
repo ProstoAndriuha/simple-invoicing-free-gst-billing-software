@@ -759,6 +759,8 @@ class ShareSummary:
     # Sales invoice payment breakdown (#1656): shown on the public share card
     # only when the invoice has payments (partial or paid in full).
     payment_state: str | None = None
+    credit_note_label: str | None = None
+    tds_label: str | None = None
     paid_label: str | None = None
     balance_label: str | None = None
 
@@ -858,11 +860,18 @@ def build_share_summary(db: Session, link: ShareLink) -> ShareSummary | None:
             with_button=with_upi_button,
         )
         payment_state: str | None = None
+        credit_note_label: str | None = None
+        tds_label: str | None = None
         paid_label: str | None = None
         balance_label: str | None = None
         status_notice: str | None = None
         if pay_summary is not None:
             if pay_summary.paid_amount > 0:
+                if pay_summary.payment_status in ("partial", "paid"):
+                    if pay_summary.credited_amount > 0:
+                        credit_note_label = f"\u2212{_fmt_currency(float(pay_summary.credited_amount), invoice_currency)}"
+                    if pay_summary.tds_amount > 0:
+                        tds_label = f"\u2212{_fmt_currency(float(pay_summary.tds_amount), invoice_currency)}"
                 if pay_summary.payment_status == "partial":
                     payment_state = "partial"
                     paid_label = _fmt_currency(float(pay_summary.paid_amount), invoice_currency)
@@ -904,6 +913,8 @@ def build_share_summary(db: Session, link: ShareLink) -> ShareSummary | None:
             logo_mime_type=invoice.company_logo_mime_type or logo_mime_type,
             status_notice=status_notice,
             payment_state=payment_state,
+            credit_note_label=credit_note_label,
+            tds_label=tds_label,
             paid_label=paid_label,
             balance_label=balance_label,
             **upi,
