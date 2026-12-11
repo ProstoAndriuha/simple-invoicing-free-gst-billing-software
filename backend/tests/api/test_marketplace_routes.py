@@ -211,6 +211,32 @@ class TestConnectionRoutes:
         assert body["auto_post"] is True
         assert body["auto_accept_max_amount"] == "5000.00"
 
+    def test_patch_clears_auto_accept_max_amount_on_explicit_null_and_keeps_when_omitted(
+        self, client, db_session, fake
+    ):
+        company = make_company(db_session, name="Acme", gst=GST_A)
+        make_connection(db_session, company.id, auto_accept_max_amount=Decimal("5000"))
+
+        # Omitting the field leaves the existing limit alone.
+        keep = client.patch(
+            "/api/marketplace/connection",
+            json={"auto_post": True},
+            headers=headers_for(company),
+        )
+        assert keep.status_code == 200
+        assert keep.json()["auto_accept_max_amount"] == "5000.00"
+
+        # Sending explicit null clears the cap.
+        cleared = client.patch(
+            "/api/marketplace/connection",
+            json={"auto_accept_max_amount": None},
+            headers=headers_for(company),
+        )
+        assert cleared.status_code == 200
+        assert cleared.json()["auto_accept_max_amount"] is None
+        db_session.expire_all()
+        assert db_session.query(MarketplaceConnection).one().auto_accept_max_amount is None
+
     def test_defaults_are_auto_accept_on_and_auto_post_off(self, client, db_session, fake):
         """Phase 3 posture: orders land in the Orders page and a human posts them."""
         company = make_company(db_session, name="Acme", gst=GST_A)
@@ -1004,6 +1030,74 @@ class TestNumericBounds:
         assert response.status_code == 200
         ((field, value),) = change.items()
         assert fake.listings[listing["remote_listing_id"]][field] == str(value)
+
+    def test_update_clears_min_and_max_order_quantity_on_explicit_null(
+        self, client, db_session, fake
+    ):
+        company, product = self._seller(client, db_session)
+        listing = client.post(
+            "/api/marketplace/listings",
+            json={
+                "product_id": product.id,
+                "asking_price": 125,
+                "min_order_quantity": 10,
+                "max_order_quantity": 100,
+            },
+            headers=headers_for(company),
+        ).json()
+        remote_id = listing["remote_listing_id"]
+
+        # Omitting min/max leaves both stored and remote values untouched.
+        keep = client.patch(
+            f"/api/marketplace/listings/{listing['id']}",
+            json={"title": "Still bounded"},
+            headers=headers_for(company),
+        )
+        assert keep.status_code == 200
+        assert keep.json()["min_order_quantity"] == "10"
+        assert keep.json()["max_order_quantity"] == "100"
+        assert fake.listings[remote_id]["min_order_quantity"] == "10"
+        assert fake.listings[remote_id]["max_order_quantity"] == "100"
+
+        # Clearing only min_order_quantity clears min locally and remotely while keeping max.
+        clear_min = client.patch(
+            f"/api/marketplace/listings/{listing['id']}",
+            json={"min_order_quantity": None},
+            headers=headers_for(company),
+        )
+        assert clear_min.status_code == 200
+        assert clear_min.json()["min_order_quantity"] is None
+        assert clear_min.json()["max_order_quantity"] == "100"
+        assert fake.listings[remote_id]["min_order_quantity"] is None
+        assert fake.listings[remote_id]["max_order_quantity"] == "100"
+
+        # Raising min above old max while clearing max succeeds in one request.
+        raise_min_clear_max = client.patch(
+            f"/api/marketplace/listings/{listing['id']}",
+            json={"min_order_quantity": 200, "max_order_quantity": None},
+            headers=headers_for(company),
+        )
+        assert raise_min_clear_max.status_code == 200
+        assert raise_min_clear_max.json()["min_order_quantity"] == "200"
+        assert raise_min_clear_max.json()["max_order_quantity"] is None
+        assert fake.listings[remote_id]["min_order_quantity"] == "200"
+        assert fake.listings[remote_id]["max_order_quantity"] is None
+
+        # Clearing both together clears local and remote values.
+        clear_both = client.patch(
+            f"/api/marketplace/listings/{listing['id']}",
+            json={"min_order_quantity": None, "max_order_quantity": None},
+            headers=headers_for(company),
+        )
+        assert clear_both.status_code == 200
+        assert clear_both.json()["min_order_quantity"] is None
+        assert clear_both.json()["max_order_quantity"] is None
+        assert fake.listings[remote_id]["min_order_quantity"] is None
+        assert fake.listings[remote_id]["max_order_quantity"] is None
+        db_session.expire_all()
+        row = db_session.get(MarketplaceListing, listing["id"])
+        assert row.min_order_quantity is None
+        assert row.max_order_quantity is None
 
     @pytest.mark.parametrize("quantity", [-5, 0, 0.0001, 1e15])
     def test_order_refuses_out_of_range_quantity(self, client, db_session, fake, quantity):

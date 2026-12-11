@@ -418,7 +418,13 @@ class FakeMarketplace:
             listing = fake.listings.get(listing_id)
             if listing is None or listing["seller_id"] != seller["seller_id"]:
                 raise MarketplaceHTTPError(404, "listing_not_found")
-            listing.update({k: v for k, v in payload.items() if v is not None})
+            listing.update(
+                {
+                    k: v
+                    for k, v in payload.items()
+                    if v is not None or k in ("min_order_quantity", "max_order_quantity")
+                }
+            )
             listing["available_quantity_as_of"] = _now()
             return listing
 

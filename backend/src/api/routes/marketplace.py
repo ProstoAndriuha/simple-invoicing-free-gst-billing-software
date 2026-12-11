@@ -247,8 +247,12 @@ def update_connection(
     connection = _require_connection(db, active_company.id)
     if payload.auto_accept is not None:
         connection.auto_accept = payload.auto_accept
-    if payload.auto_accept_max_amount is not None:
-        connection.auto_accept_max_amount = Decimal(str(payload.auto_accept_max_amount))
+    if "auto_accept_max_amount" in payload.model_fields_set:
+        connection.auto_accept_max_amount = (
+            Decimal(str(payload.auto_accept_max_amount))
+            if payload.auto_accept_max_amount is not None
+            else None
+        )
     if payload.auto_post is not None:
         connection.auto_post = payload.auto_post
     if payload.display_name is not None:

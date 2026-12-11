@@ -173,8 +173,9 @@ def update_listing(
     # anything on the listing changes, and only when the request sends one of
     # them: rows saved with min above max before this check existed must still
     # take a pause or a rename.
-    sent_min = payload.min_order_quantity is not None
-    sent_max = payload.max_order_quantity is not None
+    fields_set = payload.model_fields_set
+    sent_min = "min_order_quantity" in fields_set
+    sent_max = "max_order_quantity" in fields_set
     if sent_min or sent_max:
         try:
             check_order_quantity_range(
@@ -195,12 +196,28 @@ def update_listing(
     if payload.asking_price is not None:
         listing.asking_price = Decimal(str(payload.asking_price))
         changes["asking_price"] = str(listing.asking_price)
-    if payload.min_order_quantity is not None:
-        listing.min_order_quantity = Decimal(str(payload.min_order_quantity))
-        changes["min_order_quantity"] = str(listing.min_order_quantity)
-    if payload.max_order_quantity is not None:
-        listing.max_order_quantity = Decimal(str(payload.max_order_quantity))
-        changes["max_order_quantity"] = str(listing.max_order_quantity)
+    if sent_min:
+        listing.min_order_quantity = (
+            Decimal(str(payload.min_order_quantity))
+            if payload.min_order_quantity is not None
+            else None
+        )
+        changes["min_order_quantity"] = (
+            str(listing.min_order_quantity)
+            if listing.min_order_quantity is not None
+            else None
+        )
+    if sent_max:
+        listing.max_order_quantity = (
+            Decimal(str(payload.max_order_quantity))
+            if payload.max_order_quantity is not None
+            else None
+        )
+        changes["max_order_quantity"] = (
+            str(listing.max_order_quantity)
+            if listing.max_order_quantity is not None
+            else None
+        )
     if payload.available_quantity is not None:
         listing.available_quantity_published = Decimal(str(payload.available_quantity))
         changes["available_quantity"] = str(listing.available_quantity_published)
