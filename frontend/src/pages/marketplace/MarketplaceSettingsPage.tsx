@@ -14,7 +14,7 @@ import {
 } from '../../features/marketplace/api';
 import { marketplaceQueryKeys } from '../../features/marketplace/queryKeys';
 import { useMarketplaceConnection } from '../../features/marketplace/useMarketplaceSync';
-import type { MarketplaceConnectionStatus } from '../../features/marketplace/types';
+import type { MarketplaceConnection, MarketplaceConnectionStatus } from '../../features/marketplace/types';
 import { fetchCompanyProfile } from '../../features/invoices/api';
 import { invoiceQueryKeys } from '../../features/invoices/queryKeys';
 import { formatDateTime, formatRelativeTime, hoursSince } from './components/format';
@@ -53,36 +53,73 @@ const STATUS_COPY: Record<MarketplaceConnectionStatus, { label: string; detail: 
   },
 };
 
+export type ConnectionSettingsSeed = {
+  seededFor: string | null;
+  autoAccept: boolean;
+  autoAcceptCap: string;
+  autoPost: boolean;
+  baseUrl: string | null;
+};
+
+export function seedConnectionSettings(
+  connection: MarketplaceConnection | undefined,
+  previousSeededFor: string | null | undefined,
+): ConnectionSettingsSeed | null {
+  if (!connection || previousSeededFor === connection.remote_seller_id) return null;
+  return {
+    seededFor: connection.remote_seller_id,
+    autoAccept: connection.auto_accept,
+    autoAcceptCap: connection.auto_accept_max_amount ?? '',
+    autoPost: connection.auto_post,
+    baseUrl: connection.base_url,
+  };
+}
+
+export function buildConnectionSettingsPayload(state: {
+  autoAccept: boolean;
+  autoAcceptCap: string;
+  autoPost: boolean;
+}) {
+  return {
+    auto_accept: state.autoAccept,
+    auto_accept_max_amount: state.autoAcceptCap.trim() || null,
+    auto_post: state.autoPost,
+  };
+}
+
 export default function MarketplaceSettingsPage() {
   const queryClient = useQueryClient();
   const connectionQuery = useMarketplaceConnection();
   const companyQuery = useQuery({ queryKey: invoiceQueryKeys.company, queryFn: fetchCompanyProfile });
 
-  const [baseUrl, setBaseUrl] = useState('');
-  const [probedUrl, setProbedUrl] = useState('');
-  const [form, setForm] = useState({ contactEmail: '', contactPhone: '' });
-  const [autoAccept, setAutoAccept] = useState(true);
-  const [autoAcceptCap, setAutoAcceptCap] = useState('');
-  const [autoPost, setAutoPost] = useState(false);
-  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
-
   const connection = connectionQuery.data;
   const status = connection?.status ?? 'unregistered';
   const registered = status !== 'unregistered' && status !== 'disconnected';
 
+  const [baseUrl, setBaseUrl] = useState(() => connection?.base_url ?? '');
+  const [probedUrl, setProbedUrl] = useState('');
+  const [form, setForm] = useState({ contactEmail: '', contactPhone: '' });
+  const [autoAccept, setAutoAccept] = useState(() => connection?.auto_accept ?? true);
+  const [autoAcceptCap, setAutoAcceptCap] = useState(() => connection?.auto_accept_max_amount ?? '');
+  const [autoPost, setAutoPost] = useState(() => connection?.auto_post ?? false);
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+
   // Seed the editable settings once per connection identity. The sync poll
   // refetches this query every 60 s, and re-seeding on every response would
   // wipe out whatever the user was in the middle of typing.
-  const seededFor = useRef<string | null | undefined>(undefined);
+  const seededFor = useRef<string | null | undefined>(
+    connection ? connection.remote_seller_id : undefined,
+  );
   useEffect(() => {
-    if (!connection || seededFor.current === connection.seller_id) return;
-    seededFor.current = connection.seller_id;
-    setAutoAccept(connection.auto_accept);
-    setAutoAcceptCap(connection.auto_accept_max_amount ?? '');
-    setAutoPost(connection.auto_post);
-    if (connection.base_url) setBaseUrl(connection.base_url);
+    const seed = seedConnectionSettings(connection, seededFor.current);
+    if (!seed) return;
+    seededFor.current = seed.seededFor;
+    setAutoAccept(seed.autoAccept);
+    setAutoAcceptCap(seed.autoAcceptCap);
+    setAutoPost(seed.autoPost);
+    if (seed.baseUrl) setBaseUrl(seed.baseUrl);
   }, [connection]);
 
   useEffect(() => {
@@ -135,11 +172,7 @@ export default function MarketplaceSettingsPage() {
 
   const settingsMutation = useMutation({
     mutationFn: () =>
-      updateConnection({
-        auto_accept: autoAccept,
-        auto_accept_max_amount: autoAcceptCap.trim() || null,
-        auto_post: autoPost,
-      }),
+      updateConnection(buildConnectionSettingsPayload({ autoAccept, autoAcceptCap, autoPost })),
     onSuccess: () => {
       setSuccess('Marketplace settings saved.');
       void queryClient.invalidateQueries({ queryKey: marketplaceQueryKeys.all });
@@ -202,7 +235,7 @@ export default function MarketplaceSettingsPage() {
           <dl className="marketplace-summary">
             <div>
               <dt>Seller ID</dt>
-              <dd>{connection?.seller_id || '—'}</dd>
+              <dd>{connection?.remote_seller_id || '—'}</dd>
             </div>
             <div>
               <dt>GSTIN</dt>
