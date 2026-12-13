@@ -1397,7 +1397,7 @@ def restore_invoice(
         close_after_invoice_restored(source_quotation)
         db.commit()
         db.refresh(invoice)
-        return invoice
+        return build_invoice_out(db, invoice, active_company, [])
     except HTTPException:
         db.rollback()
         raise

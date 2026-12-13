@@ -44,3 +44,31 @@ def test_cancel_records_utc_time_and_restore_clears_it(client, db_session):
     assert response.json()["cancelled_at"] is None
     db_session.refresh(invoice)
     assert invoice.cancelled_at is None
+
+
+def test_restore_invoice_returns_payment_summary_matching_get(client, db_session):
+    company = _company(db_session, "Restore payment summary company")
+    invoice = _invoice(db_session, company, _ledger(db_session, company))
+    headers = _headers(company)
+
+    cancel_resp = client.delete(f"/api/invoices/{invoice.id}", headers=headers)
+    assert cancel_resp.status_code == 200, cancel_resp.text
+
+    restore_resp = client.post(f"/api/invoices/{invoice.id}/restore", headers=headers)
+    assert restore_resp.status_code == 200, restore_resp.text
+    restored = restore_resp.json()
+
+    get_resp = client.get(f"/api/invoices/{invoice.id}", headers=headers)
+    assert get_resp.status_code == 200, get_resp.text
+    fetched = get_resp.json()
+
+    assert restored["remaining_amount"] == float(invoice.total_amount)
+    assert restored["outstanding_amount"] == float(invoice.total_amount)
+    for field in (
+        "paid_amount",
+        "remaining_amount",
+        "outstanding_amount",
+        "payment_status",
+        "due_in_days",
+    ):
+        assert restored[field] == fetched[field], f"{field} mismatch: {restored[field]} != {fetched[field]}"
