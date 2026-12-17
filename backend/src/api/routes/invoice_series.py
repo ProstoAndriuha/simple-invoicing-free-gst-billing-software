@@ -14,6 +14,7 @@ from src.services.series import (
     gstr1_number_problem,
     gstr1_series_warning,
     peek_next_sequence,
+    resolve_format_series,
     shared_number_conflict,
 )
 from src.api.deps import get_active_company
@@ -52,8 +53,16 @@ def _series_out(db: Session, series: InvoiceSeries, company: CompanyProfile) -> 
     out = InvoiceSeriesOut.model_validate(series)
     out.next_free_sequence = peek_next_sequence(db, series)
     if _reaches_gstr1(series, company):
+        active_fy = get_active_fy(db, company_id=company.id)
+        format_series = resolve_format_series(
+            db,
+            series,
+            target_fy_id=series.financial_year_id,
+            active_fy_id=active_fy.id if active_fy is not None else None,
+            company_id=company.id,
+        )
         out.gstr1_warning = gstr1_series_warning(
-            series, _series_fy(db, series, company), _active_series(db, series, company),
+            series, _series_fy(db, series, company), format_series,
             next_sequence=out.next_free_sequence,
         )
     return out
@@ -116,6 +125,15 @@ def update_invoice_series(
                 InvoiceSeries.id != series.id,
             ).all()
             for other in other_years:
+                effective = resolve_format_series(
+                    db,
+                    other,
+                    target_fy_id=other.financial_year_id,
+                    active_fy_id=series.financial_year_id,
+                    company_id=active_company.id,
+                )
+                if effective.id != series.id:
+                    continue
                 problem = gstr1_number_problem(other, _series_fy(db, other, active_company), series)
                 if problem:
                     break

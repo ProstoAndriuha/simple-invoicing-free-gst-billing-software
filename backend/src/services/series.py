@@ -375,24 +375,13 @@ def generate_next_number(
                 return number
         return f"{prefix}-{int(datetime.utcnow().timestamp())}"
 
-    # When the invoice is for a different FY than the active one, borrow the
-    # active FY's series for format settings (prefix, year_format, separator,
-    # include_year, pad_digits).  This ensures the user-configured numbering
-    # style is applied consistently even for backdated/forward-dated invoices.
-    format_series = series
-    if (
-        active_financial_year_id is not None
-        and active_financial_year_id != financial_year_id
-    ):
-        active_series_query = db.query(InvoiceSeries).filter(
-            InvoiceSeries.voucher_type == voucher_type,
-            InvoiceSeries.financial_year_id == active_financial_year_id,
-        )
-        if company_id is not None:
-            active_series_query = active_series_query.filter(InvoiceSeries.company_id == company_id)
-        active_series = active_series_query.first()
-        if active_series is not None:
-            format_series = active_series
+    format_series = resolve_format_series(
+        db,
+        series,
+        target_fy_id=financial_year_id,
+        active_fy_id=active_financial_year_id,
+        company_id=company_id,
+    )
 
     linked_fy = _label_fy(db, series, format_series, financial_year_id)
 
@@ -403,6 +392,49 @@ def generate_next_number(
     )
     series.next_sequence = seq + 1
     return number
+
+
+def resolve_format_series(
+    db: Session,
+    series: InvoiceSeries,
+    *,
+    target_fy_id: Optional[int],
+    active_fy_id: Optional[int],
+    company_id: Optional[int] = None,
+) -> InvoiceSeries:
+    """Return the series row whose format settings apply to ``series``.
+
+    When a bill belongs to an older financial year than the active one
+    (backdated billing), or when the bill's year has no series of its own
+    (``series.financial_year_id is None``), borrow the active FY's format
+    settings so the user-configured numbering style is applied consistently.
+
+    When the active FY is older than the bill's FY (e.g. after switching the
+    sidebar to an older year to inspect past bills), keep the target year's
+    own format so newer-year bills are not stamped with an older year's layout.
+    """
+    if active_fy_id is None or active_fy_id == target_fy_id:
+        return series
+
+    if series.financial_year_id is not None and target_fy_id is not None:
+        target_fy = db.query(FinancialYear).filter(FinancialYear.id == target_fy_id).first()
+        active_fy = db.query(FinancialYear).filter(FinancialYear.id == active_fy_id).first()
+        if (
+            target_fy is not None
+            and active_fy is not None
+            and active_fy.id != target_fy.id
+            and active_fy.start_date <= target_fy.start_date
+        ):
+            return series
+
+    active_series_query = db.query(InvoiceSeries).filter(
+        InvoiceSeries.voucher_type == series.voucher_type,
+        InvoiceSeries.financial_year_id == active_fy_id,
+    )
+    if company_id is not None:
+        active_series_query = active_series_query.filter(InvoiceSeries.company_id == company_id)
+    active_series = active_series_query.first()
+    return active_series if active_series is not None else series
 
 
 def _label_fy(
@@ -429,16 +461,14 @@ def peek_next_sequence(db: Session, series: InvoiceSeries) -> int:
     Same rules as generate_next_number, so settings can show the number the
     bill will be issued with rather than the stored counter.
     """
-    format_series = series
     active_fy = get_active_fy(db, company_id=series.company_id)
-    if active_fy is not None and active_fy.id != series.financial_year_id:
-        active_series = db.query(InvoiceSeries).filter(
-            InvoiceSeries.company_id == series.company_id,
-            InvoiceSeries.voucher_type == series.voucher_type,
-            InvoiceSeries.financial_year_id == active_fy.id,
-        ).first()
-        if active_series is not None:
-            format_series = active_series
+    format_series = resolve_format_series(
+        db,
+        series,
+        target_fy_id=series.financial_year_id,
+        active_fy_id=active_fy.id if active_fy is not None else None,
+        company_id=series.company_id,
+    )
     fy = _label_fy(db, series, format_series, series.financial_year_id)
     seq, _ = _next_free_sequence(
         db, series.voucher_type, series, format_series, fy, None, series.company_id

@@ -219,6 +219,7 @@ def _make_db_for_generate(
     active_series: InvoiceSeries | None = None,
     linked_fy: FinancialYear | None = None,
     existing_numbers: set[str] | None = None,
+    active_fy: FinancialYear | None = None,
 ):
     """
     Build a mock db suitable for generate_next_number.
@@ -271,14 +272,23 @@ def _make_db_for_generate(
             mock_q.filter.side_effect = filter_side
 
         elif model is FinancialYear:
-            inner = MagicMock()
-            inner.first.return_value = linked_fy
-            mock_q.filter.return_value = inner
+            def fy_filter(*args):
+                inner = MagicMock()
+                expr = args[0] if args else None
+                value = getattr(getattr(expr, "right", None), "value", None)
+                if active_fy is not None and value == active_fy.id:
+                    inner.first.return_value = active_fy
+                else:
+                    inner.first.return_value = linked_fy
+                years = [fy for fy in (linked_fy, active_fy) if fy is not None]
+                inner.order_by.return_value.all.return_value = years
+                return inner
+
+            mock_q.filter.side_effect = fy_filter
             # The company's years, for the "no year covers this date" check:
             # just linked_fy when given, else none (year-less numbering).
-            years = [linked_fy] if linked_fy is not None else []
+            years = [fy for fy in (linked_fy, active_fy) if fy is not None]
             mock_q.order_by.return_value.all.return_value = years
-            inner.order_by.return_value.all.return_value = years
 
         elif model is Invoice.id or model is Payment.id or model is CreditNote.id:
             # Duplicate check. The generated number is the right-hand side of
@@ -358,6 +368,7 @@ class TestGenerateNextNumber:
             target_series=target,
             active_series=active,
             linked_fy=past_fy,  # label for the TARGET (past) FY
+            active_fy=active_fy,
         )
         result = generate_next_number(
             db,
@@ -369,6 +380,67 @@ class TestGenerateNextNumber:
         # sequence from past series
         assert result == "RES-2024-25-001"
         assert target.next_sequence == 2  # counter incremented on target series
+
+    def test_active_fy_older_than_target_fy_keeps_target_format(self):
+        """
+        When the user switches the active FY to an older year and creates a
+        bill dated in a newer FY, the bill must keep the newer FY's own format
+        instead of borrowing the older active year's format.
+        """
+        older_active_fy = make_fy(10, "2025-26", date(2025, 4, 1), date(2026, 3, 31), is_active=True)
+        newer_target_fy = make_fy(11, "2026-27", date(2026, 4, 1), date(2027, 3, 31))
+
+        active_old = make_series(1, financial_year_id=10, prefix="INV", include_year=False)
+        target_new = make_series(
+            2,
+            financial_year_id=11,
+            prefix="SHOP",
+            include_year=True,
+            year_format="YYYY",
+            next_sequence=6,
+        )
+
+        db = _make_db_for_generate(
+            target_series=target_new,
+            active_series=active_old,
+            linked_fy=newer_target_fy,
+            active_fy=older_active_fy,
+        )
+        result = generate_next_number(
+            db,
+            "sales",
+            financial_year_id=11,
+            invoice_date=date(2026, 12, 17),
+            active_financial_year_id=10,
+        )
+        assert result == "SHOP-2026-006"
+        assert target_new.next_sequence == 7
+
+    def test_null_fy_fallback_series_borrows_active_format_even_when_active_is_older(self):
+        """
+        If the target FY has no series of its own (fell back to a NULL-FY row),
+        still borrow the active FY's format settings.
+        """
+        older_active_fy = make_fy(10, "2025-26", date(2025, 4, 1), date(2026, 3, 31), is_active=True)
+        newer_target_fy = make_fy(11, "2026-27", date(2026, 4, 1), date(2027, 3, 31))
+
+        fallback_series = make_series(1, financial_year_id=None, prefix="OLD", include_year=False)
+        active_old = make_series(2, financial_year_id=10, prefix="SHOP", year_format="FY")
+
+        db = _make_db_for_generate(
+            target_series=fallback_series,
+            active_series=active_old,
+            linked_fy=newer_target_fy,
+            active_fy=older_active_fy,
+        )
+        result = generate_next_number(
+            db,
+            "sales",
+            financial_year_id=11,
+            active_financial_year_id=10,
+        )
+        assert result == "SHOP-2026-27-001"
+        assert fallback_series.next_sequence == 2
 
     def test_invoice_date_used_in_yyyy_format(self):
         """invoice_date determines the YYYY part, not today's date."""
