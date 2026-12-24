@@ -14,6 +14,7 @@ columns as a sale, so the header and the party block need no change.
 
 from decimal import Decimal
 
+from src.core.validation import GST_STATE_NAMES
 from src.models.company import CompanyProfile
 from src.models.buyer import Buyer as Ledger
 from src.models.credit_note import CreditNote
@@ -83,6 +84,7 @@ def _build_credit_note_html(
     decides the seller and party snapshot and whether tax splits as IGST or
     CGST + SGST — the same rule ``create_credit_note`` used to compute the amounts.
     """
+    compact = paper == "a5"
     page_rule, paper_css = document_paper_css(paper)
     inward = credit_note.direction == "inward"
     document_label = "Debit Note" if inward else "Credit Note"
@@ -111,6 +113,12 @@ def _build_credit_note_html(
     party_address = (first_invoice.ledger_address if first_invoice else None) or (ledger.address if ledger else None)
     party_gst = (first_invoice.ledger_gst if first_invoice else None) or (ledger.gst if ledger else None)
     party_phone = (first_invoice.ledger_phone if first_invoice else None) or (ledger.phone_number if ledger else None)
+    place_of_supply = getattr(first_invoice, "place_of_supply", None) if first_invoice else None
+    party_state_html = (
+        f"<p>State: {_e(GST_STATE_NAMES.get(place_of_supply, place_of_supply))} ({_e(place_of_supply)})</p>"
+        if not inward and not party_gst and place_of_supply
+        else ""
+    )
 
     # The note's own tax heads say which columns it needs: the GSTINs cannot, since
     # a sale's place of supply can differ from the state on the buyer's GSTIN.
@@ -377,12 +385,41 @@ def _build_credit_note_html(
     break-inside: avoid;
     page-break-inside: avoid;
   }}
+  .sheet__closing {{
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }}
   .sheet__totals {{
     margin-left: auto;
     width: 230px;
     text-align: right;
     break-inside: avoid;
     page-break-inside: avoid;
+  }}
+  .sheet__sign-row {{
+    display: flex;
+    justify-content: flex-end;
+    margin-top: {'6px' if compact else '8px'};
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }}
+  .sheet__signature {{
+    flex: 0 0 {'150px' if compact else '200px'};
+    text-align: right;
+    font-size: 9px;
+    color: #374151;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }}
+  .sheet__signature p {{
+    margin: 0;
+  }}
+  .sheet__signature-space {{
+    height: {'9mm' if compact else '12mm'};
+  }}
+  .sheet__signature-line {{
+    border-top: 1px solid #9ca3af;
+    padding-top: 3px;
   }}
   .sheet__totals p {{
     font-size: 9px;
@@ -448,6 +485,7 @@ def _build_credit_note_html(
     <h4>{_e(party_name) or 'Unknown ledger'}</h4>
     {_address_html(party_address)}
     <p>{_join_parts(_gst_parts(party_gst, party_phone))}</p>
+    {party_state_html}
   </div>
 
   {reason_html}
@@ -472,13 +510,21 @@ def _build_credit_note_html(
     </tbody>
   </table>
 
-  <section class="sheet__totals">
-    {totals_head_html}
-    {tcs_reversed_html}<p class="eyebrow" style="margin-top: 10px;">Total {"debit" if inward else "credit"}</p>
-    <p class="sheet__total-value">{_fmt_currency(float(credit_note.total_amount or 0), currency)}</p>
-    <p class="sheet__amount-words">{_amount_in_words_indian(float(credit_note.total_amount or 0), currency)}</p>
-    <p class="muted-text">Authorized by {_e(seller_name) or 'Billing company'}</p>
-  </section>
+  <div class="sheet__closing">
+    <section class="sheet__totals">
+      {totals_head_html}
+      {tcs_reversed_html}<p class="eyebrow" style="margin-top: 10px;">Total {"debit" if inward else "credit"}</p>
+      <p class="sheet__total-value">{_fmt_currency(float(credit_note.total_amount or 0), currency)}</p>
+      <p class="sheet__amount-words">{_amount_in_words_indian(float(credit_note.total_amount or 0), currency)}</p>
+    </section>
+    <div class="sheet__sign-row">
+      <div class="sheet__signature">
+        <p>For {_e(seller_name) or 'Billing company'}</p>
+        <div class="sheet__signature-space"></div>
+        <p class="sheet__signature-line">Authorised signatory</p>
+      </div>
+    </div>
+  </div>
 </div>
 </body>
 </html>"""

@@ -30,15 +30,12 @@ There is no set layout. [Rule 53(1A) of the CGST Rules](https://taxinformation.c
 | A serial number, unique in the financial year: at most 16 letters, digits, hyphens or slashes | The `CN-…` number, given automatically |
 | The date of issue | **Date** |
 | The buyer's name and address, and their GSTIN or UIN if registered | **Issued to** |
-| For an unregistered buyer, also the delivery address and the state's name and code | Not added for you: only the address on the original invoice is printed |
+| For an unregistered buyer, also the delivery address and the state's name and code | **State** (name and code) from the original invoice's place of supply, plus the buyer's address on that invoice |
 | The number and date of each original invoice | **Against invoice** |
 | The taxable value, tax rate and tax credited | The item table and **Tax breakup** |
-| Your signature or digital signature | Not added for you |
+| Your signature or digital signature | **Authorised signatory** block at the bottom right (sign after printing, or add a digital signature) |
 
-Two things to do yourself before you send it:
-
-- **Sign it.** The PDF prints "Authorized by" and your business name, which is not a signature.
-- **For a buyer without a GSTIN,** check that the address shows the delivery address, the state and its code. The app copies it from the original invoice.
+Before you send it, sign in the **Authorised signatory** box (or add a digital signature). For an unregistered buyer whose delivery address differs from their billing address on the original invoice, make sure the delivery address is included.
 
 ## Credit note or debit note?
 

@@ -572,7 +572,7 @@ def thermal_invoice_doc(
         # A purchase bill is ours to pay, not the supplier's: never a pay QR, as on A4.
         qr_uri="" if purchase or cancelled else qr_uri,
         qr_caption="Scan to view and pay online" if qr_uri and not purchase and not cancelled else "",
-        footer=f"{'Received' if purchase else 'Authorised'} by {company_name}",
+        footer=f"Received by {company_name}" if purchase else f"For {company_name} · Authorised signatory",
     )
 
 
@@ -654,6 +654,15 @@ def thermal_credit_note_doc(credit_note, invoices, products, company, ledger, se
     if tcs:
         totals.append(("TCS reversed", tcs))
 
+    party_lines = _party_lines(
+        pick("ledger_address", ledger.address if ledger else None),
+        party_gst,
+        pick("ledger_phone", ledger.phone_number if ledger else None),
+    )
+    place_of_supply = getattr(first, "place_of_supply", None) if first else None
+    if not inward and not party_gst and place_of_supply:
+        party_lines.append(f"State: {_place_of_supply(place_of_supply)}")
+
     cancelled = credit_note.status == "cancelled"
     return ThermalDoc(
         title=label,
@@ -673,11 +682,7 @@ def thermal_credit_note_doc(credit_note, invoices, products, company, ledger, se
         meta=meta,
         party_label="Issued to",
         party_name=pick("ledger_name", ledger.name if ledger else None) or "",
-        party_lines=_party_lines(
-            pick("ledger_address", ledger.address if ledger else None),
-            party_gst,
-            pick("ledger_phone", ledger.phone_number if ledger else None),
-        ),
+        party_lines=party_lines,
         items=items,
         interstate=interstate,
         # Credit note items have no CGST/SGST/IGST columns, so the rows follow the note.
@@ -689,7 +694,7 @@ def thermal_credit_note_doc(credit_note, invoices, products, company, ledger, se
         grand_total=float(credit_note.total_amount or 0),
         currency=currency,
         blocks=[("Reason", _e(credit_note.reason or ""))],
-        footer=f"Authorised by {seller_name}",
+        footer=f"For {seller_name} · Authorised signatory",
     )
 
 
