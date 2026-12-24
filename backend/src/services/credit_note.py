@@ -178,10 +178,19 @@ def _credited_on_line(db: Session, invoice_item_id: int, company_id: int | None)
     return Decimal(str(query.scalar() or 0))
 
 
-def _returned_amounts_on_line(db: Session, invoice_item_id: int, company_id: int | None) -> tuple[Decimal, Decimal]:
-    """Taxable value and GST actually credited by active goods returns."""
+def _returned_amounts_on_line(
+    db: Session, invoice_item_id: int, company_id: int | None
+) -> tuple[Decimal, Decimal, Decimal]:
+    """Taxable value, GST and round-off actually credited by active goods returns.
+
+    A line's round-off is what its total holds beyond the other two.
+    """
     query = (
-        db.query(func.sum(CreditNoteItem.taxable_amount), func.sum(CreditNoteItem.tax_amount))
+        db.query(
+            func.sum(CreditNoteItem.taxable_amount),
+            func.sum(CreditNoteItem.tax_amount),
+            func.sum(CreditNoteItem.line_total),
+        )
         .join(CreditNote, CreditNote.id == CreditNoteItem.credit_note_id)
         .filter(
             CreditNoteItem.invoice_item_id == invoice_item_id,
@@ -191,8 +200,8 @@ def _returned_amounts_on_line(db: Session, invoice_item_id: int, company_id: int
     )
     if company_id is not None:
         query = query.filter(company_scope(CreditNote.company_id, company_id))
-    taxable, tax = query.one()
-    return Decimal(str(taxable or 0)), Decimal(str(tax or 0))
+    taxable, tax, total = (_money(Decimal(str(amount or 0))) for amount in query.one())
+    return taxable, tax, total - taxable - tax
 
 
 def returned_quantities(db: Session, invoice_item_ids, company_id: int | None) -> dict[int, Decimal]:
@@ -655,6 +664,7 @@ def create_credit_note(
     cgst_total = Decimal("0")
     sgst_total = Decimal("0")
     igst_total = Decimal("0")
+    round_off_total = Decimal("0")
     built_items = []
     new_credit: dict[int, Decimal] = {}
     # What each line billed after the invoice-level discount and round-off: a
@@ -677,6 +687,7 @@ def create_credit_note(
             unit_price = taxable
             quantity = 1
             half = _money(tax / Decimal("2"))
+            round_off = Decimal("0")
         else:
             # What the line charged, not its stored unit_price: on a tax-inclusive
             # invoice that price holds the tax, and it is always before discount.
@@ -689,18 +700,22 @@ def create_credit_note(
             taxable = _pro_rata(line_taxable, before, quantity, whole)
             tax = _pro_rata(line_tax, before, quantity, whole)
             half = _pro_rata(line_tax / Decimal("2"), before, quantity, whole)
+            # Part of what the buyer was charged, but not of the taxable value (#1892).
+            round_off = _pro_rata(line.round_off_amount, before, quantity, whole)
             returned_before[ii.id] = before + quantity
             if before and returned_before[ii.id] == whole:
                 # After a cancellation, the surviving notes may not represent the
                 # first shares of the line. Close against the amounts they took.
-                prior_taxable, prior_tax = _returned_amounts_on_line(db, ii.id, company_id)
+                prior_taxable, prior_tax, prior_round_off = _returned_amounts_on_line(db, ii.id, company_id)
                 for item in built_items:
                     if item["invoice_item_id"] == ii.id:
                         prior_taxable += item["taxable_amount"]
                         prior_tax += item["tax_amount"]
+                        prior_round_off += item["line_total"] - item["taxable_amount"] - item["tax_amount"]
                 taxable = max(line_taxable - prior_taxable, Decimal("0"))
                 tax = max(line_tax - prior_tax, Decimal("0"))
                 half = max(_money(line_tax / Decimal("2")) - prior_tax / Decimal("2"), Decimal("0"))
+                round_off = line.round_off_amount - prior_round_off
             # The goods can still come back when earlier notes have used up part of
             # the line's value, as a discount note does. They bring back only what
             # is left of it, and the note carries nothing once none is.
@@ -710,13 +725,18 @@ def create_credit_note(
                 - new_credit.get(ii.id, Decimal("0")),
                 Decimal("0"),
             )
-            share = taxable + tax
+            share = taxable + tax + round_off
             if share > remaining + Decimal("0.01"):
-                taxable = _money(taxable * remaining / share)
-                tax = remaining - taxable
+                supply = taxable + tax
+                round_off = _money(round_off * remaining / share)
+                taxable = _money(taxable * (remaining - round_off) / supply) if supply else Decimal("0")
+                tax = remaining - round_off - taxable
                 half = _money(tax / Decimal("2"))
+                if not interstate:
+                    # Equal halves can round up a paisa past what is left.
+                    taxable = remaining - round_off - 2 * half
             unit_price = _money(taxable / quantity)
-            line_total = _money(taxable + tax)
+            line_total = _money(taxable + tax + round_off)
 
         if interstate:
             igst = tax
@@ -733,7 +753,7 @@ def create_credit_note(
                 taxable = _money(line_total - tax)
                 unit_price = taxable
             else:
-                line_total = _money(taxable + tax)
+                line_total = _money(taxable + tax + round_off)
 
         if payload.credit_note_type != "discount":
             new_credit[ii.id] = new_credit.get(ii.id, Decimal("0")) + line_total
@@ -742,6 +762,7 @@ def create_credit_note(
         cgst_total += cgst
         sgst_total += sgst
         igst_total += igst
+        round_off_total += round_off
 
         built_items.append({
             "invoice_id": cn_item.invoice_id,
@@ -758,8 +779,9 @@ def create_credit_note(
     # Worked out before the line limit check below, which reads line_total only.
     tcs_total = _assign_tcs_shares(db, built_items, invoice_map, billed, company_id)
     # Like an invoice's, a note's total carries the TCS it reverses, so the buyer's
-    # account is credited with all of it. The GST columns never include it.
-    total = _money(taxable_total + cgst_total + sgst_total + igst_total + tcs_total)
+    # account is credited with all of it. The GST columns never include it, nor the
+    # round-off, which the total carries too.
+    total = _money(taxable_total + cgst_total + sgst_total + igst_total + round_off_total + tcs_total)
 
     # A line can't be credited for more than it billed, after any invoice-level
     # discount and round-off, across all its notes of every type (#797). A return can land a

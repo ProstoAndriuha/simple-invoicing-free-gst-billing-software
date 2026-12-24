@@ -711,8 +711,8 @@ def test_full_return_of_an_undiscounted_rounded_invoice_reverses_exactly_its_gst
     """#891 review: round-off is not tax, so it never reaches the note's GST.
 
     With no invoice discount, a full return reverses exactly the GST the invoice
-    charged; the round-off goes on the taxable value alone, so the note still
-    credits the invoice's total and the buyer's account closes at zero.
+    charged on the taxable value it charged it on (#1892). The note still credits
+    the invoice's total, round-off included, and the buyer's account closes at zero.
     """
     invoice = _sale(
         client, {"quantity": 1, "unit_price": unit_price, "gst_rate": 18},
@@ -730,10 +730,110 @@ def test_full_return_of_an_undiscounted_rounded_invoice_reverses_exactly_its_gst
         assert note["igst_amount"] == pytest.approx(invoice["total_tax_amount"])
     else:
         assert note["cgst_amount"] + note["sgst_amount"] == pytest.approx(invoice["total_tax_amount"])
-    assert note["taxable_amount"] == pytest.approx(invoice["taxable_amount"] + invoice["round_off_amount"])
+    assert note["taxable_amount"] == pytest.approx(invoice["taxable_amount"])
     assert note["total_amount"] == pytest.approx(invoice["total_amount"])
     assert _closing_balance(client, invoice) == 0
     assert _credit_status(client, invoice) == "fully_credited"
+
+
+def _decimal_product(client):
+    response = client.post("/api/products/", json={
+        "sku": f"SKU-{uuid4().hex[:8]}", "name": "Loose widget", "hsn_sac": "7113", "price": 117.77,
+        "gst_rate": 18, "allow_decimal": True, "maintain_inventory": False,
+    })
+    assert response.status_code == 200, response.text
+    return response.json()["id"]
+
+
+def _hsn_rows(client):
+    first = india_today().replace(day=1)
+    last = (first + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+    params = {"from_date": first.isoformat(), "to_date": last.isoformat()}
+    response = client.get("/api/ledgers/tax-ledger/gstr1/export-json", params=params)
+    assert response.status_code == 200, response.text
+    return [row for rows in response.json().get("hsn", {}).values() if isinstance(rows, list) for row in rows]
+
+
+@pytest.mark.parametrize(
+    "discount, round_off, taxable, line_taxables",
+    [
+        ({"discount_type": "net", "discount_value": 100}, -0.43, 494.43, [249.53, 244.90]),
+        ({"discount_type": "net", "discount_value": 10}, 0.37, 584.43, [294.95, 289.48]),
+    ],
+    ids=["rounds-down", "rounds-up"],
+)
+def test_round_off_stays_out_of_a_returns_taxable_value(
+    client, gst_seller, discount, round_off, taxable, line_taxables,
+):
+    """#1892: the note's taxable value is the bill's, and only its total carries the round-off."""
+    def sale():
+        return _multi_line_sale(
+            client,
+            [
+                {"quantity": 3, "unit_price": 100, "gst_rate": 18},
+                {"product_id": _decimal_product(client), "quantity": 2.5, "unit_price": 117.77, "gst_rate": 18},
+            ],
+            apply_round_off=True, invoice_date=india_today().isoformat(), **discount,
+        )
+
+    invoice = sale()
+    billed = _hsn_rows(client)
+    assert sum(row["txval"] for row in billed) == pytest.approx(taxable)
+    assert (invoice["taxable_amount"], invoice["round_off_amount"]) == (taxable, round_off)
+    whole = [
+        {"invoice_id": invoice["id"], "invoice_item_id": item["id"], "quantity": item["quantity"]}
+        for item in invoice["items"]
+    ]
+    response = _note(client, invoice, items=whole)
+    assert response.status_code == 201, response.text
+    note = response.json()
+    assert note["taxable_amount"] == taxable
+    assert [item["taxable_amount"] for item in note["items"]] == line_taxables
+    assert sum(item["line_total"] for item in note["items"]) == pytest.approx(invoice["total_amount"])
+    for field in ("cgst_amount", "sgst_amount", "total_amount"):
+        assert note[field] == invoice[field], field
+    assert _credit_status(client, invoice) == "fully_credited"
+    # The bill and its note cancel out, with no paise left on a row of no quantity.
+    assert _hsn_rows(client) == []
+
+    # Returned in parts, the notes still add up to the bill.
+    invoice = sale()
+    first, second = invoice["items"]
+    notes = []
+    for item, quantity in ((first, 1), (second, 1), (first, 2), (second, 1.5)):
+        response = _note(client, invoice, items=[
+            {"invoice_id": invoice["id"], "invoice_item_id": item["id"], "quantity": quantity},
+        ])
+        assert response.status_code == 201, response.text
+        notes.append(response.json())
+    for field in ("taxable_amount", "cgst_amount", "sgst_amount", "total_amount"):
+        assert sum(n[field] for n in notes) == pytest.approx(invoice[field]), field
+    assert _closing_balance(client, invoice) == 0
+
+
+def test_return_after_a_discount_note_credits_what_is_left_with_its_round_off(client, gst_seller):
+    """#1892: a return on a line a discount note has partly used is scaled down, round-off included."""
+    invoice = _multi_line_sale(
+        client,
+        [{"product_id": _decimal_product(client), "quantity": 1, "unit_price": 117.77, "gst_rate": 18}],
+        apply_round_off=True,
+    )
+    assert (invoice["total_amount"], invoice["round_off_amount"]) == (139, 0.03)
+    response = _note(client, invoice, note_type="discount", discount_amount_inclusive="39")
+    assert response.status_code == 201, response.text
+
+    response = _note(client, invoice, items=[
+        {"invoice_id": invoice["id"], "invoice_item_id": invoice["items"][0]["id"], "quantity": 1},
+    ])
+    assert response.status_code == 201, response.text
+    note = response.json()
+    assert note["total_amount"] == 100
+    [item] = note["items"]
+    # 0.03 x 100 / 139 is the round-off's share; the rest is split at 18%, in equal halves.
+    assert (item["taxable_amount"], item["tax_amount"]) == (84.72, 15.26)
+    assert item["line_total"] - item["taxable_amount"] - item["tax_amount"] == pytest.approx(0.02)
+    assert _credit_status(client, invoice) == "fully_credited"
+    assert _closing_balance(client, invoice) == 0
 
 
 def test_returns_in_parts_of_a_discounted_rounded_invoice_close_the_account(client, gst_seller):
@@ -1121,10 +1221,7 @@ def test_final_return_after_middle_credit_note_cancellation(client, gst_seller, 
 
     active = (first, last, replacement)
     assert replacement["total_amount"] == middle["total_amount"] == 39.34
-    assert sum(n["taxable_amount"] for n in active) == pytest.approx(
-        invoice["taxable_amount"] + invoice["round_off_amount"]
-    )
-    for field in ("cgst_amount", "sgst_amount", "igst_amount", "total_amount"):
+    for field in ("taxable_amount", "cgst_amount", "sgst_amount", "igst_amount", "total_amount"):
         assert sum(n[field] for n in active) == pytest.approx(invoice[field]), field
     assert client.get(f"/api/invoices/{invoice['id']}").json()["credit_status"] == "fully_credited"
 

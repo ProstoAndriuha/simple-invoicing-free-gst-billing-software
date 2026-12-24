@@ -23,8 +23,8 @@ from src.models.user import User, UserRole
 engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
 TestingSessionLocal = sessionmaker(bind=engine)
 
-SELLER_GST = "29AABCT1234Q1Z5"
-BUYER_GST = "27BBBCD5678R2Z9"
+SELLER_GST = "29AABCT1234Q1ZZ"
+BUYER_GST = "27BBBCD5678R2ZP"
 
 
 @pytest.fixture(autouse=True)

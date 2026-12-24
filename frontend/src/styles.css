@@ -11573,6 +11573,21 @@ a.ledger-chip:focus-visible {
   margin: -8px 0 16px;
 }
 
+/* Quick-add item form (issue 1912): the one line under the pinned header when Save is
+   refused for empty fields, and the link that opens the optional fields. */
+.product-quick-create__refusal {
+  margin: 0 0 6px;
+}
+
+.product-quick-create__more-toggle {
+  justify-self: start;
+  font-size: 0.86rem;
+}
+
+.product-quick-create__more[hidden] {
+  display: none;
+}
+
 /* The composer after "Exit walkthrough", before the first invoice (#963):
    what to do next, and a way to start the walkthrough again. */
 .composer-next-step {

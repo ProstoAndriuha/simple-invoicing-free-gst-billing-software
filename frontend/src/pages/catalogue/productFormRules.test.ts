@@ -13,6 +13,7 @@ import {
   isGstSlab,
   plainProductError,
   productFieldProblems,
+  PRODUCED_STOCK_HINT,
   shownFieldErrors,
   startsWithNoStock,
   STOCK_NUMBER_REQUIRED,
@@ -82,6 +83,12 @@ describe('opening stock', () => {
     expect(startsWithNoStock(true, 0)).toBe(true);
     expect(startsWithNoStock(true, 4)).toBe(false);
     expect(startsWithNoStock(false, 0)).toBe(false);
+  });
+
+  test('a made-in-house product is told its stock comes from producing it, not to stop tracking (issue 1915)', () => {
+    expect(PRODUCED_STOCK_HINT).toBe(
+      'Stock comes in when you produce it on Produce items. If you already have some made, enter how many.',
+    );
   });
 });
 

@@ -94,6 +94,10 @@ export function startsWithNoStock(tracksStock: boolean, openingQuantity: number)
 export const NO_STOCK_WARNING =
   'You are tracking stock for this item but starting with 0, so you will not be able to sell it until you add stock. Enter how many you have now, or stop tracking stock if you do not count this item.';
 
+/** Said instead of that warning for a product made in house (#1915): its stock arrives when it is produced, so starting at 0 is normal. */
+export const PRODUCED_STOCK_HINT =
+  'Stock comes in when you produce it on Produce items. If you already have some made, enter how many.';
+
 /**
  * Turning stock counting on for an existing product asks how many are in stock
  * (#1310). Only when counting was off when the form opened (not "is off now", so

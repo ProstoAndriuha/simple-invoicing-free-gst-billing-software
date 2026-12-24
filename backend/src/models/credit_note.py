@@ -48,6 +48,16 @@ class CreditNote(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     cancelled_at = Column(DateTime, nullable=True)
 
+    @property
+    def round_off_amount(self):
+        """The invoice round-off this note credits: what its total holds beyond the value, GST and TCS."""
+        return (self.total_amount or 0) - sum(
+            amount or 0
+            for amount in (
+                self.taxable_amount, self.cgst_amount, self.sgst_amount, self.igst_amount, self.tcs_amount,
+            )
+        )
+
     ledger = relationship("Buyer", backref="credit_notes")
     invoice_refs = relationship("CreditNoteInvoiceRef", back_populates="credit_note", cascade="all, delete-orphan")
     items = relationship("CreditNoteItem", back_populates="credit_note", cascade="all, delete-orphan")

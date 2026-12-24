@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import ProductQuickCreateModal, { SerialTrackingHint, productFormFromLine, productFormOnOpen, serialAndDecimalOptionsVisible } from './ProductQuickCreateModal';
+import ProductQuickCreateModal, { MORE_FIELDS_LABEL, SerialTrackingHint, missingFieldsLine, productFormFromLine, productFormOnOpen, serialAndDecimalOptionsVisible } from './ProductQuickCreateModal';
 import { HSN_ALL_ZEROS_ERROR, HSN_FIELD_ERROR, shownHsnError } from '../../catalogue/productFormRules';
 
 /* Server rendering reads a zustand store's initial state, where the dialog is
@@ -195,5 +195,89 @@ describe('Save without HSN code sends a blank code (issue 1440)', () => {
     expect(modalSource).toContain('hsn_sac: hsnCode.trim(),');
     expect(modalSource).not.toContain('hsn_sac: productForm.hsn_sac.trim()');
     expect(modalSource).toContain('hsnSavedNote(hsnCode, created.data.hsn_warning)');
+  });
+});
+
+/* Issue 1912: the form asks for name, price and GST % first; the rest is under More. */
+describe('the refusal line under the header (issue 1912)', () => {
+  it('names one empty field', () => {
+    expect(missingFieldsLine(['gst'])).toBe('Add the GST % to save.');
+  });
+
+  it('names two empty fields in form order, joined with "and"', () => {
+    expect(missingFieldsLine(['gst', 'price'])).toBe('Add the unit price and GST % to save.');
+  });
+
+  it('names three in form order', () => {
+    expect(missingFieldsLine(['stock', 'name', 'gst'])).toBe('Add the product name, GST % and opening stock to save.');
+  });
+
+  it('says nothing once nothing is missing', () => {
+    expect(missingFieldsLine([])).toBe('');
+  });
+
+  it('shows the line with role alert and the field-error style, only after a refused Save', () => {
+    expect(modalSource).toMatch(/<p className="field-error field-error--block product-quick-create__refusal" role="alert">\{refusalLine\}<\/p>/);
+    expect(renderOpenModal(false)).not.toContain('product-quick-create__refusal');
+  });
+});
+
+describe('More: HSN code, unit, stock (issue 1912)', () => {
+  const idsInOrder = (html: string, ids: string[]) => ids.map((id) => html.indexOf(`id="${id}"`));
+
+  it('asks for the name, price and GST % first, then the link', () => {
+    const html = renderOpenModal(false);
+    const order = idsInOrder(html, ['modal-product-name', 'modal-product-price', 'modal-product-gst-rate', 'product-quick-create-more']);
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(html.indexOf(MORE_FIELDS_LABEL)).toBeGreaterThan(order[2]);
+    expect(html.indexOf(MORE_FIELDS_LABEL)).toBeLessThan(order[3]);
+  });
+
+  it('starts closed: the link says More and aria-expanded is false, the rest is hidden', () => {
+    const html = renderOpenModal(false);
+    expect(html).toMatch(/<button[^>]*aria-expanded="false"[^>]*aria-controls="product-quick-create-more"[^>]*>More: HSN code, unit, stock<\/button>/);
+    expect(html).toMatch(/<div id="product-quick-create-more"[^>]*hidden=""/);
+  });
+
+  it('starts open, saying Less, when the company already counts stock', () => {
+    const html = renderOpenModal(true);
+    expect(html).toMatch(/<button[^>]*aria-expanded="true"[^>]*>Less<\/button>/);
+    expect(html).not.toMatch(/<div id="product-quick-create-more"[^>]*hidden/);
+    expect(html).toContain('id="modal-product-opening-stock"');
+  });
+
+  it('keeps the optional fields in this order inside More: HSN, unit, stock, SKU, serials and decimals', () => {
+    const html = renderOpenModal(true);
+    const order = idsInOrder(html, ['modal-product-hsn-sac', 'modal-product-unit', 'modal-product-maintain-inventory', 'modal-product-opening-stock', 'modal-product-sku', 'modal-product-allow-decimal', 'modal-product-track-serials']);
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  it('leaves the optional fields in the page while closed, so closing never clears what was typed', () => {
+    const html = renderOpenModal(false);
+    expect(html).toContain('id="modal-product-hsn-sac"');
+    expect(html).toContain('id="modal-product-sku"');
+    expect(modalSource).toMatch(/onClick=\{\(\) => setMoreOpen\(\(open\) => !open\)\}/);
+  });
+
+  it('opens by itself when a hidden field is refused', () => {
+    expect(modalSource).toMatch(/if \(missing\.includes\('stock'\)\) setMoreOpen\(true\);/);
+    expect(modalSource).toMatch(/setHsnRefused\(true\);\s*setMoreOpen\(true\);/);
+    expect(modalSource).toMatch(/setMoreOpen\(true\);\s*setReveal\(\{ id: FIELD_IDS\.stock \}\)/);
+  });
+
+  it('shows Toor Dal 1kg as the example name', () => {
+    const html = renderOpenModal(false);
+    expect(html).toContain('placeholder="e.g. Toor Dal 1kg"');
+    expect(html).not.toContain('Widget Pro');
+  });
+
+  it('clears the bill\'s error toast when the form opens', () => {
+    expect(modalSource).toMatch(/if \(showProductCreateModal\) \{\s*submitGuard\.release\(\);[\s\S]*?setFeedbackError\(''\);[\s\S]*?setMoreOpen\(countsStockByDefault\);/);
+  });
+
+  it('puts the cursor in Product name on opening (a phone skips it, as the dialog hook decides)', () => {
+    expect(modalSource).toContain('initialFocus: nameInputRef');
   });
 });

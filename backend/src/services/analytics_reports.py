@@ -303,7 +303,8 @@ def build_monthly_sales_report(
         tax_value = Decimal(str(note.tax_amount or 0))
         bucket.taxable_value -= taxable_value
         bucket.gst_collected -= tax_value
-        bucket.total_sales -= taxable_value + tax_value + Decimal(str(note.tcs_amount or 0))
+        # The line total also holds the round-off the note credits (#1892).
+        bucket.total_sales -= Decimal(str(note.line_total or 0)) + Decimal(str(note.tcs_amount or 0))
 
     totals = MonthlyBucket()
     for bucket in buckets.values():
@@ -732,7 +733,7 @@ COST_BASIS_CURRENT_PRICE = "current_price"
 
 _DatedInvoiceLine = tuple[int, Decimal, Decimal, datetime, int]
 # A row of :func:`_credit_note_lines`, read by attribute (direction, credit_note_type,
-# ledger_id, product_id, quantity, taxable_amount, tax_amount, tcs_amount,
+# ledger_id, product_id, quantity, taxable_amount, tax_amount, line_total, tcs_amount,
 # credit_note_date, invoice_id).
 _CreditNoteLine = Row
 
@@ -817,7 +818,7 @@ def _credit_note_lines(
     :mod:`src.services.credit_note_reporting`, a NULL-company note must not
     leak into every company's figures on a reporting surface.
 
-    Rows carry ``tax_amount``, ``tcs_amount`` and ``ledger_id`` alongside the
+    Rows carry ``tax_amount``, ``line_total``, ``tcs_amount`` and ``ledger_id`` alongside the
     fields Product Performance uses, so the other report builders can reduce
     GST-inclusive totals, total sales and per-customer figures with the same query.
     """
@@ -831,6 +832,7 @@ def _credit_note_lines(
             CreditNoteItem.quantity,
             CreditNoteItem.taxable_amount,
             CreditNoteItem.tax_amount,
+            CreditNoteItem.line_total,
             CreditNoteItem.tcs_amount,
             CreditNote.credit_note_date,
             CreditNoteItem.invoice_id,

@@ -557,6 +557,16 @@ export async function showPlaceOfSupplyField(page: Page) {
 }
 
 /**
+ * Opens "More: HSN code, unit, stock" in the quick-add item form if it is closed
+ * (issue 1912). It starts open when the company counts stock.
+ */
+export async function openMoreItemFields(modal: Locator) {
+  const toggle = modal.locator('button[aria-controls="product-quick-create-more"]');
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+}
+
+/**
  * Opens "Create product" from Line 1, the way the composer makes a product now
  * that the "New product" link is gone (#1214): type the name in the picker and
  * pick `+ Add new item "…"`. A company with no products shows "Add your first

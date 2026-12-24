@@ -422,6 +422,31 @@ def test_dashboard_net_sales_this_month_and_top_products_match_analytics_after_c
     assert analytics.json()["totals"]["total_sales"] == metrics["sales"]["this_month_sales"]
 
 
+def test_dashboard_top_product_of_a_fully_returned_rounded_bill_is_zero(client):
+    """#1892: the sale side leaves the round-off out, so the credit side does too."""
+    product = _create_product(client, "DASH-RO-1", "Rounded Widget", 117.77, initial_quantity=5)
+    ledger = _create_ledger(client, "Round-off Customer")
+    response = client.post("/api/invoices/", json={
+        "voucher_type": "sales", "ledger_id": ledger, "apply_round_off": True,
+        "items": [{"product_id": product, "quantity": 1, "unit_price": 117.77, "gst_rate": 18}],
+    })
+    assert response.status_code == 200, response.text
+    invoice = response.json()
+    assert (invoice["total_amount"], invoice["round_off_amount"]) == (139, 0.03)
+    response = client.post("/api/credit-notes/", json={
+        "ledger_id": ledger, "credit_note_type": "return", "direction": "outward",
+        "invoice_ids": [invoice["id"]],
+        "items": [{
+            "invoice_id": invoice["id"], "invoice_item_id": invoice["items"][0]["id"], "quantity": 1,
+        }],
+    })
+    assert response.status_code == 201, response.text
+    assert response.json()["total_amount"] == 139
+
+    [top] = _top_products(client)
+    assert (top["quantity"], top["revenue"]) == (0, 0)
+
+
 def test_dashboard_credit_notes_respect_direction_type_and_note_date(client, monkeypatch):
     """Outward notes reduce sales in their credit_note_date month; discount notes reduce
     revenue without reducing sold quantity; inward notes reduce purchases only."""

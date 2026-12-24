@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { selectComboboxOption } from './fixtures';
+import { selectComboboxOption, openMoreItemFields } from './fixtures';
 
 /**
  * The first-invoice walkthrough, start to finish, as a new owner meets it. Skipped
@@ -127,15 +127,16 @@ test.describe.serial('First invoice walkthrough', () => {
     await page.locator('[data-tour="add-product"]').click();
     await expect(coach(page)).toContainText('Product name');
     await page.locator('#modal-product-name').fill('Canvas Bag');
-    await page.locator('#modal-product-sku').focus();
+    // Name, price and GST % come first; the item code is under More and is not asked for.
     await expect(coach(page)).toContainText('Price');
-    await page.locator('#modal-product-sku').fill('BAG-01');
     await page.locator('#modal-product-price').focus();
     await page.locator('#modal-product-price').fill('1200');
     await page.locator('#modal-product-gst-rate').selectOption({ index: 1 });
     // A new company's first product does not count stock, so it asks for no
     // opening stock and its first invoice is never refused (#983). Counting it
     // here keeps the stock-shortage guide below covered.
+    await expect(page.locator('#modal-product-maintain-inventory')).toBeHidden();
+    await openMoreItemFields(page.getByRole('dialog', { name: 'Create product' }));
     await expect(page.locator('#modal-product-maintain-inventory')).not.toBeChecked();
     await expect(page.locator('#modal-product-opening-stock')).toHaveCount(0);
     await page.locator('#modal-product-maintain-inventory').check();

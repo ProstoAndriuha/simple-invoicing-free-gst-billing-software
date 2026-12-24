@@ -970,9 +970,9 @@ class TestCreditNotes:
         credits, and Sales by Month takes the note's TCS off total sales too, so
         a full return leaves nothing behind anywhere.
 
-        Round-off is not tax (#891): it goes on the taxable value only, so the
-        GST the reports show is the GST the invoice charged (less the discount's
-        GST share), and exactly the GST a full return credits."""
+        Round-off is neither taxable value nor tax (#891, #1892): only total sales
+        holds it, so the taxable value and GST the reports show are the invoice's
+        (less the discount's share), and exactly what a full return credits."""
         _seed_sections(db_session)
         assert client.get("/api/company/").status_code == 200
         profile = db_session.query(CompanyProfile).first()
@@ -1000,10 +1000,11 @@ class TestCreditNotes:
 
         params = {"from_date": "2026-05-01", "to_date": "2026-05-31"}
         month = client.get("/api/analytics/sales-by-month", params=params).json()["totals"]
-        # What the lines billed adds up to the invoice total less its TCS.
+        # What the lines billed adds up to the invoice total less its TCS and round-off.
         assert month["total_sales"] == sale["total_amount"]
         assert Decimal(str(month["taxable_value"])) + Decimal(str(month["gst_collected"])) == (
             Decimal(str(sale["total_amount"])) - Decimal(str(sale["tcs_amount"]))
+            - Decimal(str(sale["round_off_amount"]))
         )
         by_product = client.get("/api/analytics/sales-by-product", params=params).json()
         product_totals = by_product["totals"]
@@ -1014,14 +1015,12 @@ class TestCreditNotes:
             assert month["gst_collected"] == expected_gst
         else:
             # No discount: the GST is the GST the invoice charged, line by line,
-            # and the round-off sits wholly in the taxable value.
+            # and the taxable value is the invoice's own.
             assert month["gst_collected"] == sale["total_tax_amount"]
             assert sorted(row["total_gst"] for row in by_product["rows"]) == sorted(
                 item["tax_amount"] for item in sale["items"]
             )
-            assert Decimal(str(month["taxable_value"])) == (
-                Decimal(str(sale["taxable_amount"])) + Decimal(str(sale["round_off_amount"]))
-            )
+            assert month["taxable_value"] == sale["taxable_amount"]
 
         note = _create_note(
             client, sale, {item["id"]: int(item["quantity"]) for item in sale["items"]},

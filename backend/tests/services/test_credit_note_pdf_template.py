@@ -12,6 +12,7 @@ from src.models.credit_note import CreditNote, CreditNoteItem
 from src.models.invoice import Invoice, InvoiceItem
 from src.models.product import Product
 from src.services.pdf_templates import _build_credit_note_html
+from src.services.pdf_templates.thermal_template import thermal_credit_note_doc
 
 
 def make_note(*, buyer_gst="27BBBBB0000B1ZT", status="active", credit_note_type="return"):
@@ -82,6 +83,28 @@ def test_intrastate_note_splits_cgst_and_sgst():
     assert "CGST: ₹18.00" in html
     assert "SGST: ₹18.00" in html
     assert "IGST" not in html
+
+
+def test_the_round_off_comes_after_the_tcs_as_on_the_bill():
+    note, invoices, products, ledger = make_note()
+    note.tcs_amount = Decimal("2.36")
+    note.total_amount = Decimal("237.96")
+    html = _build_credit_note_html(note, invoices, products, None, ledger)
+    assert html.index("TCS reversed: ") < html.index("Round off: ")
+    labels = [label for label, _ in thermal_credit_note_doc(note, invoices, products, None, ledger).totals]
+    assert labels.index("TCS reversed") < labels.index("Round off")
+
+
+def test_the_round_off_a_note_credits_has_its_own_line():
+    """#1892: the total holds it, the taxable value and the GST do not."""
+    note, invoices, products, ledger = make_note()
+    assert "Round off" not in _build_credit_note_html(note, invoices, products, None, ledger)
+    note.total_amount = Decimal("235.60")
+    html = _build_credit_note_html(note, invoices, products, None, ledger)
+    assert "Round off: " in html
+    assert ("Round off", -0.4) in [
+        (label, round(amount, 2)) for label, amount in thermal_credit_note_doc(note, invoices, products, None, ledger).totals
+    ]
 
 
 def test_interstate_note_shows_igst():

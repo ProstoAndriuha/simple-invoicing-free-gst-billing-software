@@ -7,6 +7,7 @@ import {
   catalogueSearch,
   showMoreProductOptions,
   openCreateProductFromLine,
+  openMoreItemFields,
 } from './fixtures';
 
 /**
@@ -110,6 +111,7 @@ test.describe('Optional SKU and More options', () => {
     await page.waitForTimeout(500);
     // From the line's picker: the composer's "New product" link is gone (#1214).
     const modal = await openCreateProductFromLine(page, name);
+    await openMoreItemFields(modal);
     await expect(modal.locator('#modal-product-sku')).not.toHaveAttribute('required', '');
     await modal.locator('#modal-product-price').fill('20');
     await modal.locator('#modal-product-gst-rate').selectOption('5');

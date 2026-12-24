@@ -47,6 +47,31 @@ export function serialAndDecimalOptionsVisible(companyHasInvoice: boolean | unde
   return companyHasInvoice === true || voucherType === 'purchase';
 }
 
+/** The link button that opens the optional fields (issue 1912); it reads "Less" while they are open. */
+export const MORE_FIELDS_LABEL = 'More: HSN code, unit, stock';
+export const LESS_FIELDS_LABEL = 'Less';
+const MORE_FIELDS_ID = 'product-quick-create-more';
+
+const FORM_ORDER: ProductFieldKey[] = ['name', 'price', 'gst', 'stock'];
+const FIELD_NAMES: Record<ProductFieldKey, string> = {
+  name: 'product name',
+  price: 'unit price',
+  gst: 'GST %',
+  stock: 'opening stock',
+};
+
+/**
+ * The one line under the pinned header when Save is refused for empty fields
+ * (issue 1912): only the empty fields, in form order, joined with "and". Empty
+ * when nothing is missing.
+ */
+export function missingFieldsLine(missing: readonly ProductFieldKey[]): string {
+  const names = FORM_ORDER.filter((key) => missing.includes(key)).map((key) => FIELD_NAMES[key]);
+  if (names.length === 0) return '';
+  const joined = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  return `Add the ${joined} to save.`;
+}
+
 const UNIT_OPTIONS = ['Pieces', 'Kg', 'g', 'm', 'l', 'Ounce'];
 const CUSTOM_UNIT_VALUE = '__custom__';
 
@@ -145,10 +170,18 @@ export default function ProductQuickCreateModal({ countsStockByDefault, showSeri
       setSaveFailed(false);
       setHsnRefused(false);
       setOpeningStockBadInput(false);
+      // An old bill toast ("Choose a product from the list...") must not sit over the form.
+      setFeedbackError('');
+      // Opening stock is required for a company that counts stock, so it starts in view.
+      setMoreOpen(countsStockByDefault);
       setProductForm((form) => productFormOnOpen(form, countsStockByDefault, showSerialAndDecimalOptions));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showProductCreateModal]);
+
+  // The optional fields. Closing never clears them: they live in productForm.
+  const [moreOpen, setMoreOpen] = useState(countsStockByDefault);
+  const nameInputRef = useRef<HTMLInputElement>(null);
 
   /* Stock is only counted here for a plain tracked product: serials are received
      on a purchase entry, and an untracked product has no stock to open with. */
@@ -181,6 +214,11 @@ export default function ProductQuickCreateModal({ countsStockByDefault, showSeri
     stockMissing: asksOpeningStock && !openingStockAnswered && !stockTypedErr,
   });
   const fieldErrors = shownFieldErrors(flagged, fieldProblems);
+  // Only fields that are empty: a negative price has its own message under the field.
+  const emptyShown = (Object.keys(fieldErrors) as ProductFieldKey[]).filter(
+    (key) => key !== 'price' || productForm.price === '' || Number.isNaN(Number(productForm.price)),
+  );
+  const refusalLine = missingFieldsLine(emptyShown);
   const FIELD_IDS: Record<ProductFieldKey, string> = {
     name: 'modal-product-name',
     price: 'modal-product-price',
@@ -215,7 +253,7 @@ export default function ProductQuickCreateModal({ countsStockByDefault, showSeri
   });
 
   const panelRef = useRef<HTMLDivElement>(null);
-  useDialogFocus(panelRef, { active: showProductCreateModal });
+  useDialogFocus(panelRef, { active: showProductCreateModal, initialFocus: nameInputRef });
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -233,6 +271,7 @@ export default function ProductQuickCreateModal({ countsStockByDefault, showSeri
     if (missing.length > 0) {
       setFlagged(missing);
       setFeedbackError('');
+      if (missing.includes('stock')) setMoreOpen(true);
       setReveal({ id: FIELD_IDS[missing[0]] });
       tracker.refused('missing_fields', missing);
       return;
@@ -241,6 +280,7 @@ export default function ProductQuickCreateModal({ countsStockByDefault, showSeri
 
     if (stockTypedErr) {
       setFeedbackError('');
+      setMoreOpen(true);
       setReveal({ id: FIELD_IDS.stock });
       tracker.refused('opening_stock', ['stock']);
       return;
@@ -250,6 +290,7 @@ export default function ProductQuickCreateModal({ countsStockByDefault, showSeri
       // Said under the HSN field, not as a pop-up the owner has to match to a field.
       setFeedbackError('');
       setHsnRefused(true);
+      setMoreOpen(true);
       setReveal({ id: 'modal-product-hsn-sac' });
       tracker.refused('hsn', ['hsn']);
       return;
@@ -257,6 +298,7 @@ export default function ProductQuickCreateModal({ countsStockByDefault, showSeri
     setHsnRefused(false);
     if (asksOpeningStock && (Number.isNaN(openingQuantity) || openingQuantity < 0)) {
       setFeedbackError('Opening stock cannot be negative.');
+      setMoreOpen(true);
       tracker.refused('negative_stock', ['stock']);
       return;
     }
@@ -335,6 +377,9 @@ export default function ProductQuickCreateModal({ countsStockByDefault, showSeri
         {saveFailed ? (
           <p className="field-error save-failed" id="product-quick-create-save-failed" role="alert">{SAVE_FAILED_MESSAGE}</p>
         ) : null}
+        {refusalLine ? (
+          <p className="field-error field-error--block product-quick-create__refusal" role="alert">{refusalLine}</p>
+        ) : null}
 
         <form id="product-quick-create-form" className="stack" onSubmit={handleSubmit} noValidate>
           {/* Nothing can be changed while the save is on its way. */}
@@ -343,25 +388,46 @@ export default function ProductQuickCreateModal({ countsStockByDefault, showSeri
             <label htmlFor="modal-product-name">Product name <RequiredMark /></label>
             <input
               id="modal-product-name"
+              ref={nameInputRef}
               className="input"
               value={productForm.name}
               onChange={(event) => setProductForm((current) => ({ ...current, name: event.target.value }))}
-              placeholder="e.g., Widget Pro"
+              placeholder="e.g. Toor Dal 1kg"
               required
               {...errorProps('name')}
             />
             {fieldError('name')}
           </div>
           <div className="field">
-            <label htmlFor="modal-product-sku">SKU (optional)</label>
+            <label htmlFor="modal-product-price">Unit price <RequiredMark /></label>
             <input
-              id="modal-product-sku"
+              id="modal-product-price"
               className="input"
-              value={productForm.sku}
-              onChange={(event) => setProductForm((current) => ({ ...current, sku: event.target.value }))}
-              placeholder="Leave blank to make one from the name"
+              type="number"
+              step="0.01"
+              min="0"
+              value={productForm.price}
+              onChange={(event) => setProductForm((current) => ({ ...current, price: event.target.value }))}
+              placeholder="0.00"
+              required
+              {...errorProps('price')}
             />
+            {fieldError('price')}
           </div>
+          <div className="field">
+            <label htmlFor="modal-product-gst-rate">GST % <RequiredMark /></label>
+            <GstRateSelect id="modal-product-gst-rate" value={productForm.gst_rate} onChange={(rate) => setProductForm((current) => ({ ...current, gst_rate: rate }))} error={fieldErrors.gst} />
+          </div>
+          <button
+            type="button"
+            className="link-button link-button--tap product-quick-create__more-toggle"
+            aria-expanded={moreOpen}
+            aria-controls={MORE_FIELDS_ID}
+            onClick={() => setMoreOpen((open) => !open)}
+          >
+            {moreOpen ? LESS_FIELDS_LABEL : MORE_FIELDS_LABEL}
+          </button>
+          <div id={MORE_FIELDS_ID} className="stack product-quick-create__more" hidden={!moreOpen}>
           <div className="field">
             <label htmlFor="modal-product-hsn-sac">HSN / SAC code (optional)</label>
             <input
@@ -397,25 +463,38 @@ export default function ProductQuickCreateModal({ countsStockByDefault, showSeri
             </p>
           </div>
           <div className="field">
-            <label htmlFor="modal-product-price">Unit price <RequiredMark /></label>
-            <input
-              id="modal-product-price"
+            <label htmlFor="modal-product-unit">Unit</label>
+            <select
+              id="modal-product-unit"
               className="input"
-              type="number"
-              step="0.01"
-              min="0"
-              value={productForm.price}
-              onChange={(event) => setProductForm((current) => ({ ...current, price: event.target.value }))}
-              placeholder="0.00"
-              required
-              {...errorProps('price')}
-            />
-            {fieldError('price')}
+              value={UNIT_OPTIONS.includes(productForm.unit) ? productForm.unit : CUSTOM_UNIT_VALUE}
+              onChange={(event) => {
+                const value = event.target.value;
+                setProductForm((current) => ({
+                  ...current,
+                  unit: value === CUSTOM_UNIT_VALUE ? '' : value,
+                }));
+              }}
+            >
+              {UNIT_OPTIONS.map((unitOption) => (
+                <option key={unitOption} value={unitOption}>{unitOption}</option>
+              ))}
+              <option value={CUSTOM_UNIT_VALUE}>Other (custom)</option>
+            </select>
           </div>
-          <div className="field">
-            <label htmlFor="modal-product-gst-rate">GST % <RequiredMark /></label>
-            <GstRateSelect id="modal-product-gst-rate" value={productForm.gst_rate} onChange={(rate) => setProductForm((current) => ({ ...current, gst_rate: rate }))} error={fieldErrors.gst} />
-          </div>
+          {UNIT_OPTIONS.includes(productForm.unit) ? null : (
+            <div className="field">
+              <label htmlFor="modal-product-custom-unit">Custom unit <RequiredMark /></label>
+              <input
+                id="modal-product-custom-unit"
+                className="input"
+                value={productForm.unit}
+                onChange={(event) => setProductForm((current) => ({ ...current, unit: event.target.value }))}
+                placeholder="e.g. cm, ml, pack"
+                required
+              />
+            </div>
+          )}
           <div className="field field--full" style={{ marginBottom: 0 }}>
             <label htmlFor="modal-product-maintain-inventory" style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: 0 }}>
               <input
@@ -472,38 +551,15 @@ export default function ProductQuickCreateModal({ countsStockByDefault, showSeri
             </div>
           ) : null}
           <div className="field">
-            <label htmlFor="modal-product-unit">Unit</label>
-            <select
-              id="modal-product-unit"
+            <label htmlFor="modal-product-sku">SKU (optional)</label>
+            <input
+              id="modal-product-sku"
               className="input"
-              value={UNIT_OPTIONS.includes(productForm.unit) ? productForm.unit : CUSTOM_UNIT_VALUE}
-              onChange={(event) => {
-                const value = event.target.value;
-                setProductForm((current) => ({
-                  ...current,
-                  unit: value === CUSTOM_UNIT_VALUE ? '' : value,
-                }));
-              }}
-            >
-              {UNIT_OPTIONS.map((unitOption) => (
-                <option key={unitOption} value={unitOption}>{unitOption}</option>
-              ))}
-              <option value={CUSTOM_UNIT_VALUE}>Other (custom)</option>
-            </select>
+              value={productForm.sku}
+              onChange={(event) => setProductForm((current) => ({ ...current, sku: event.target.value }))}
+              placeholder="Leave blank to make one from the name"
+            />
           </div>
-          {UNIT_OPTIONS.includes(productForm.unit) ? null : (
-            <div className="field">
-              <label htmlFor="modal-product-custom-unit">Custom unit <RequiredMark /></label>
-              <input
-                id="modal-product-custom-unit"
-                className="input"
-                value={productForm.unit}
-                onChange={(event) => setProductForm((current) => ({ ...current, unit: event.target.value }))}
-                placeholder="e.g. cm, ml, pack"
-                required
-              />
-            </div>
-          )}
           {showSerialAndDecimalOptions ? (
             <>
             <div className="field field--full" style={{ marginBottom: 0 }}>
@@ -548,6 +604,7 @@ export default function ProductQuickCreateModal({ countsStockByDefault, showSeri
               </small>
             </div>
           )}
+          </div>
           </fieldset>
         </form>
       </div>

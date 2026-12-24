@@ -76,9 +76,13 @@ describe('"Add … as a new item"', () => {
   });
 
   it('moves on to the next unsaved line after Save, only when opened from the button', () => {
-    expect(page).toContain('if (productCreateFromFix) focusNextUnsavedLine(itemId, rechecked.lines, rechecked.checks);');
+    expect(page).toContain('if (productCreateFromFix && focusNextUnsavedLine(itemId, rechecked.lines, rechecked.checks)) return;');
     expect(page).toContain("document.getElementById(`invoice-product-${nextId}-fix`)");
     expect(page).toContain("scrollIntoView({ block: 'center'");
+  });
+
+  it('otherwise puts the cursor in the saved line\'s Qty box, not the item box (issue 1912)', () => {
+    expect(page).toContain('window.setTimeout(() => focusLineQty(document, itemId), 0);');
   });
 });
 

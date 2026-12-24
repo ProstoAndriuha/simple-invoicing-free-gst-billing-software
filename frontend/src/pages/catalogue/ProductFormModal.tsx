@@ -13,6 +13,7 @@ import { saveEditedProduct, stockFailureMessage, type SavedProduct } from './sav
 import {
   NO_STOCK_SAVED_NOTE,
   NO_STOCK_WARNING,
+  PRODUCED_STOCK_HINT,
   CURRENT_STOCK_HELPER,
   CURRENT_STOCK_NOTE,
   CURRENT_STOCK_ZERO_WARNING,
@@ -290,6 +291,9 @@ export default function ProductFormModal({
       ? form.serial_numbers.length
       : Number(form.initial_quantity || 0);
   const noOpeningStock = !isEdit && !initialQtyProblem && startsWithNoStock(form.maintain_inventory, openingQuantity);
+  /* A made-in-house product starts at 0 on purpose: its stock arrives when it is
+     produced (#1915), so it gets the producing hint instead of the warning. */
+  const showsProducedHint = noOpeningStock && form.is_producable;
 
   const shows = (field: AdvancedField) => isAdvancedFieldVisible(field, nextPinned, prefs);
   const hiddenAdvanced = ADVANCED_FIELDS.filter((field) => !shows(field));
@@ -685,7 +689,13 @@ export default function ProductFormModal({
                       setInitialQtyBadInput(e.target.validity.badInput);
                       update('initial_quantity', e.target.value);
                     }}
-                    aria-describedby={initialQtyProblem ? 'product-initial-qty-error' : 'product-initial-qty-hint'}
+                    aria-describedby={
+                      initialQtyProblem
+                        ? 'product-initial-qty-error'
+                        : showsProducedHint
+                          ? 'product-produced-stock-hint'
+                          : 'product-initial-qty-hint'
+                    }
                     {...(initialQtyProblem ? { 'aria-invalid': true as const } : {})}
                   />
                   {initialQtyProblem ? (
@@ -700,18 +710,24 @@ export default function ProductFormModal({
                 </label>
               )}
               {noOpeningStock ? (
-                <div className="field-warning field-warning--action" role="status" data-testid="product-no-stock-warning">
-                  <p style={{ margin: 0 }}>{NO_STOCK_WARNING}</p>
-                  {!form.track_serials ? (
-                    <button
-                      type="button"
-                      className="button button--ghost button--small"
-                      onClick={() => update('maintain_inventory', false)}
-                    >
-                      Stop tracking stock for this item
-                    </button>
-                  ) : null}
-                </div>
+                showsProducedHint ? (
+                  <p className="field-hint" id="product-produced-stock-hint" data-testid="product-produced-stock-hint">
+                    {PRODUCED_STOCK_HINT}
+                  </p>
+                ) : (
+                  <div className="field-warning field-warning--action" role="status" data-testid="product-no-stock-warning">
+                    <p style={{ margin: 0 }}>{NO_STOCK_WARNING}</p>
+                    {!form.track_serials ? (
+                      <button
+                        type="button"
+                        className="button button--ghost button--small"
+                        onClick={() => update('maintain_inventory', false)}
+                      >
+                        Stop tracking stock for this item
+                      </button>
+                    ) : null}
+                  </div>
+                )
               ) : null}
             </div>
           ) : null}

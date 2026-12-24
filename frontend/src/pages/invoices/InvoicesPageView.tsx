@@ -103,6 +103,7 @@ import SerialPickerModal from './components/SerialPickerModal';
 import StockUpdateModal from './components/StockUpdateModal';
 import ReceiptModal from '../../components/ReceiptModal';
 import { counterpartyFor } from './counterparty';
+import { focusLineQty } from './focusLineQty';
 import { hasFinePointer, shouldAutofocusCustomer, urlBlocksCustomerAutofocus } from './customerAutofocus';
 import { billingAsLine, isDefaultEntry, savedDocumentsLabel, savedDocumentsRoute, totalBarLabel } from './composerMobile';
 import {
@@ -1499,7 +1500,9 @@ export default function InvoicesPage() {
     if (rechecked.picked.length > 0) commitItems(rechecked.lines);
     setItemChecks(rechecked.checks);
     flashLine(itemId);
-    if (productCreateFromFix) focusNextUnsavedLine(itemId, rechecked.lines, rechecked.checks);
+    if (productCreateFromFix && focusNextUnsavedLine(itemId, rechecked.lines, rechecked.checks)) return;
+    /* Not the item box: closing the sheet gives it focus back, which opens its list over "+ Add line item" (issue 1912). */
+    window.setTimeout(() => focusLineQty(document, itemId), 0);
   }
 
   /**
@@ -1508,12 +1511,12 @@ export default function InvoicesPage() {
    * so ten typed lines are tap, GST %, Save, tap… If none is left, focus stays
    * where it goes today.
    */
-  function focusNextUnsavedLine(fromId: number, lines: readonly InvoiceFormItem[], checks: Readonly<Record<number, TypedItemCheck>>) {
+  function focusNextUnsavedLine(fromId: number, lines: readonly InvoiceFormItem[], checks: Readonly<Record<number, TypedItemCheck>>): boolean {
     const nextId = nextUnsavedLineId(
       lines.map((item) => ({ id: item.id, unsaved: item.id !== fromId && itemProblem(item.productId, item.typedName, checks[item.id])?.kind === 'item-unsaved' })),
       fromId,
     );
-    if (nextId === null) return;
+    if (nextId === null) return false;
     /* After the sheet has closed and the line has re-rendered. */
     window.setTimeout(() => {
       const button = document.getElementById(`invoice-product-${nextId}-fix`);
@@ -1522,6 +1525,7 @@ export default function InvoicesPage() {
       /* focusVisible: the ring shows after a tap on Save too, so the person sees where they are. */
       button.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
     }, 0);
+    return true;
   }
 
   useEffect(() => {

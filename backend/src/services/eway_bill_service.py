@@ -52,7 +52,7 @@ from src.core.eway_bill_codes import (
     VEHICLE_TYPE_CODES,
     VEHICLE_TYPE_ODC,
 )
-from src.core.validation import GSTIN_REGEX, HSN_SAC_REGEX
+from src.core.validation import GSTIN_REGEX, HSN_SAC_REGEX, is_valid_gstin_checksum
 from src.models.buyer import Buyer
 from src.models.company import CompanyProfile
 from src.models.eway_bill import EwayBillTransporter
@@ -488,6 +488,15 @@ def _valid_state_code(val: str) -> bool:
     return val in STATE_CODES or val in OTHER_COUNTRY_STATE_CODES
 
 
+def _gstin_problem(gstin: str) -> str | None:
+    """Why a well-formed GSTIN would be refused by the portal, or None."""
+    if gstin[:2] not in STATE_CODES and gstin[:2] != "99":
+        return f"starts with {gstin[:2]}, which is not a GST state code"
+    if not is_valid_gstin_checksum(gstin):
+        return "looks wrong: check the last character"
+    return None
+
+
 def _clean_vehicle_number(val: str | None) -> str:
     # NIC asks for it "without any spaces", and people write KA 12 KA 1234.
     return "".join(_s(val).split()).upper()
@@ -510,17 +519,22 @@ def validate_form_data(
     def add(field: str, message: str) -> None:
         errors.append(EwayBillValidationError(field=field, message=message))
 
-    # Seller GSTIN — required and well-formed.
+    # Seller GSTIN — required and well-formed, with a real state and check digit.
     seller_gstin = _s(form.seller_gstin).upper()
     if not seller_gstin:
         add("seller_gstin", "Seller GSTIN is required.")
     elif not GSTIN_REGEX.match(seller_gstin):
         add("seller_gstin", "Seller GSTIN format is invalid. It should look like 27ABCDE1234F1Z0.")
+    elif (problem := _gstin_problem(seller_gstin)):
+        add("seller_gstin", f"Seller GSTIN {problem}")
 
     # Buyer GSTIN — optional (empty or URP = unregistered), but if present must be valid.
     buyer_gstin = _s(form.buyer_gstin).upper()
-    if buyer_gstin and buyer_gstin != UNREGISTERED_GSTIN and not GSTIN_REGEX.match(buyer_gstin):
-        add("buyer_gstin", "Buyer GSTIN format is invalid. It should look like 27ABCDE1234F1Z0, or leave it blank for an unregistered buyer.")
+    if buyer_gstin and buyer_gstin != UNREGISTERED_GSTIN:
+        if not GSTIN_REGEX.match(buyer_gstin):
+            add("buyer_gstin", "Buyer GSTIN format is invalid. It should look like 27ABCDE1234F1Z0, or leave it blank for an unregistered buyer.")
+        elif (problem := _gstin_problem(buyer_gstin)):
+            add("buyer_gstin", f"Buyer GSTIN {problem}")
 
     # State codes — both required (used for addressing and intra/inter-state nature).
     for field, label in [("seller_state_code", "Seller state code"), ("buyer_state_code", "Buyer state code")]:
@@ -533,6 +547,17 @@ def validate_form_data(
         val = _s(getattr(form, field))
         if val and not _valid_state_code(val):
             add(field, f"{label} must be a valid 2-digit GST state code, such as 27.")
+
+    seller_state = _s(form.seller_state_code)
+    buyer_state = _s(form.buyer_state_code)
+    if seller_gstin and not _gstin_problem(seller_gstin) and _valid_state_code(seller_state) and seller_gstin[:2] != seller_state:
+        add("seller_gstin", f"Seller GSTIN starts with {seller_gstin[:2]} but the state is {seller_state}")
+    if (
+        buyer_gstin and buyer_gstin != UNREGISTERED_GSTIN
+        and not _gstin_problem(buyer_gstin) and _valid_state_code(buyer_state)
+        and buyer_gstin[:2] != buyer_state
+    ):
+        add("buyer_gstin", f"Buyer GSTIN starts with {buyer_gstin[:2]} but the state is {buyer_state}")
 
     # PIN codes — the portal requires both, and blank must never become 0 in the file.
     for field, label in [("seller_pincode", "Seller PIN code"), ("buyer_pincode", "Buyer PIN code")]:
@@ -572,8 +597,6 @@ def validate_form_data(
         add("sub_supply_type", f"Sub-supply type must be one of {allowed} for a {'delivery challan' if challan else 'tax invoice'}.")
 
     # What each transaction type requires of the states, from NIC's preparation tool.
-    seller_state = _s(form.seller_state_code)
-    buyer_state = _s(form.buyer_state_code)
     dispatch_state = _s(form.dispatch_state_code) or seller_state
     ship_to_state = _s(form.ship_to_state_code) or buyer_state
     export = form.sub_supply_type == SUB_SUPPLY_EXPORT

@@ -244,11 +244,13 @@ class DiscountedLine:
 
     taxable_amount: Decimal
     tax_amount: Decimal
+    # Its share of the invoice's round-off, which is neither taxable value nor GST (#1892).
+    round_off_amount: Decimal = Decimal("0")
 
     @property
     def line_total(self) -> Decimal:
-        """What the line billed, GST included (TCS is never part of a line)."""
-        return _money(self.taxable_amount + self.tax_amount)
+        """What the line billed, GST and round-off included (TCS is never part of a line)."""
+        return _money(self.taxable_amount + self.tax_amount + self.round_off_amount)
 
 
 def discounted_line_amounts(invoice: Invoice, *, include_round_off: bool = False) -> dict[int, DiscountedLine]:
@@ -281,11 +283,10 @@ def discounted_line_amounts(invoice: Invoice, *, include_round_off: bool = False
     :func:`apportion_invoice_discount`'s to the paisa.
 
     With ``include_round_off`` the invoice's round-off is shared out over the
-    lines' taxable values only, pro-rata by taxable value with the residue on
-    the largest line (a round-up adds to them, a round-down takes off). It
-    never touches GST: round-off is not tax, so each line keeps exactly the
-    GST the invoice charged (less any discount share), and on an undiscounted
-    invoice the GST is the stored GST to the paisa. The lines then add up to
+    lines as ``round_off_amount``, pro-rata by taxable value with the residue on
+    the largest line (a round-up is positive, a round-down negative). It never
+    touches the taxable value or the GST: round-off is neither, so both are the
+    same with and without it (#1892). The ``line_total`` figures then add up to
     exactly ``total_amount - tcs_amount``: everything the buyer was charged
     apart from TCS. Credit notes use this, so a full return credits the whole
     invoice and the buyer's account closes at zero. A report that nets credit
@@ -319,19 +320,19 @@ def discounted_line_amounts(invoice: Invoice, *, include_round_off: bool = False
         taxable_part = _money(min(discount, gross) * taxable_total / gross)
         taxable_shares = split_by_weight(taxable_part, taxables)
         tax_shares = split_by_weight(_money(min(discount, gross) - taxable_part), taxes)
-    # Round-off is not tax: it goes on the taxable values alone.
+    # Round-off is not part of the supply: it is kept beside the taxable value and the GST.
     round_off_shares = split_by_weight(round_off, taxables)
     halves = bool(discount) and not invoice_is_interstate(invoice)
     lines: dict[int, DiscountedLine] = {}
     for item, taxable, tax, taxable_share, tax_share, round_off_share in zip(
         items, taxables, taxes, taxable_shares, tax_shares, round_off_shares
     ):
-        line_taxable = _money(taxable - taxable_share + round_off_share)
+        line_taxable = _money(taxable - taxable_share)
         line_tax = _money(tax - tax_share)
         if halves and line_tax > 0 and int(line_tax * 100) % 2:
             line_taxable += Decimal("0.01")
             line_tax -= Decimal("0.01")
-        lines[item.id] = DiscountedLine(line_taxable, line_tax)
+        lines[item.id] = DiscountedLine(line_taxable, line_tax, round_off_share)
     return lines
 
 

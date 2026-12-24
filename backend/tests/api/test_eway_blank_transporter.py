@@ -43,7 +43,7 @@ def company(db):
     c = CompanyProfile(
         name="API Corp",
         address="123 API Road\nBangalore\n560001",
-        gst="29AABCT1234Q1Z5",
+        gst="29AABCT1234Q1ZZ",
         phone_number="9999999999",
         currency_code="INR",
     )

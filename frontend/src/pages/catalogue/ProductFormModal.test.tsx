@@ -375,6 +375,45 @@ describe('Turn on stock counting (issue 1310)', () => {
   });
 });
 
+describe('ProductFormModal made-in-house stock hint (issue 1915)', () => {
+  beforeEach(() => localStorage.clear());
+
+  test('a made-in-house product with 0 opening stock is told its stock comes from producing it', () => {
+    const { html } = render({ initialProducable: true });
+
+    expect(html).toContain('data-testid="product-produced-stock-hint"');
+    expect(html).toContain('Stock comes in when you produce it on Produce items. If you already have some made, enter how many.');
+    // The yellow warning and its button stay off the screen.
+    expect(html).not.toContain('product-no-stock-warning');
+    expect(html).not.toContain('Stop tracking stock for this item');
+    // The stock box names the hint, not the hint that sits above it.
+    expect(html).toMatch(/<input[^>]*id="product-initial-qty"[^>]*aria-describedby="product-produced-stock-hint"/);
+  });
+
+  test('with in-house off, the yellow warning and its button stay and the hint does not show', () => {
+    const { html } = render({});
+
+    expect(html).toContain('data-testid="product-no-stock-warning"');
+    expect(html).toContain('Stop tracking stock for this item');
+    expect(html).not.toContain('product-produced-stock-hint');
+  });
+
+  test('unticking in-house brings the warning straight back, from the same state as the hint', () => {
+    // No DOM here, so the instant switch is read from the source: both notes
+    // hang off noOpeningStock and differ only in the in-house tick, so a
+    // re-render swaps them and nothing typed in between is touched.
+    expect(formSource).toMatch(/const showsProducedHint = noOpeningStock && form\.is_producable;/);
+    expect(formSource).toMatch(/showsProducedHint \? \(/);
+  });
+
+  test('editing a made-in-house product shows neither note, as today', () => {
+    const { html } = render({ row: row({ is_producable: true }) });
+
+    expect(html).not.toContain('product-no-stock-warning');
+    expect(html).not.toContain('product-produced-stock-hint');
+  });
+});
+
 describe('ProductFormModal made-in-house entry (issue 1898)', () => {
   beforeEach(() => localStorage.clear());
 
