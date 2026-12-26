@@ -145,7 +145,7 @@ describe('menu items', () => {
       'All settings',
       'Duplicate',
       'Serial numbers',
-      'Bill of materials',
+      'Parts',
       'Publish to marketplace',
       'Delete',
     ]);
@@ -471,7 +471,7 @@ describe('phone row, from issue 1278, is unchanged', () => {
       'All settings for Cotton Dupatta',
       'Duplicate Cotton Dupatta',
       'Serial numbers for Cotton Dupatta',
-      'Bill of materials for Cotton Dupatta',
+      'Parts for Cotton Dupatta',
       'Delete Cotton Dupatta',
     ]) {
       expect(html).toContain(`aria-label="${label}"`);

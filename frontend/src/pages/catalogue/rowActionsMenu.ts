@@ -74,7 +74,7 @@ export function rowMenuItems(
     },
     bom: {
       key: 'bom',
-      label: 'Bill of materials',
+      label: 'Parts',
       icon: Factory,
       run: () => onConfigureBom(row),
     },

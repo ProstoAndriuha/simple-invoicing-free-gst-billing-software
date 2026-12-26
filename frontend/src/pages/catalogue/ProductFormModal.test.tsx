@@ -435,12 +435,13 @@ describe('ProductFormModal made-in-house entry (issue 1898)', () => {
     expect(plain.html).not.toContain('This product is manufactured in-house');
   });
 
-  test('keeps the Configure bill of materials button in edit mode and ignores initialProducable', () => {
+  test('keeps the Edit parts button in edit mode and ignores initialProducable', () => {
     const { html } = render({
       row: row({ is_producable: true }),
       initialProducable: true,
     });
-    expect(html).toContain('Configure bill of materials');
+    expect(html).toContain('Edit parts');
+    expect(html).not.toContain('Configure bill of materials');
     expect(html).toContain('Its parts come off your stock each time you produce it.');
     expect(html).not.toContain('Next: after Create product, you list the parts it uses.');
   });

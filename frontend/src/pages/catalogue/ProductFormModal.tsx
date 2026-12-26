@@ -935,7 +935,7 @@ export default function ProductFormModal({
                             onClick={() => onConfigureBom(row.id, row.name)}
                           >
                             <Settings2 size={15} aria-hidden="true" />
-                            Configure bill of materials
+                            Edit parts
                           </button>
                         ) : (
                           <p className="field-hint">

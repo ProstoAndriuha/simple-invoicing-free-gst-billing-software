@@ -109,7 +109,10 @@ def create_bom_entry(
     ).first()
 
     if existing:
-        raise HTTPException(status_code=400, detail="BOM entry already exists")
+        raise HTTPException(
+            status_code=400,
+            detail=f"{component.name} is already a part. Change its qty in the list.",
+        )
 
     # Create BOM entry
     bom_entry = BillOfMaterial(

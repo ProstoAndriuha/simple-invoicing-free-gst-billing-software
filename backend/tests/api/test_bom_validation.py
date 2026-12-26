@@ -116,6 +116,21 @@ def test_bom_create_accepts_fractional_quantity(client, db_session):
     assert response.status_code == 201, response.text
 
 
+def test_bom_create_duplicate_uses_plain_part_message(client, db_session):
+    finished, component, _ = _make_setup(db_session)
+
+    response = client.post(
+        "/api/bom/",
+        json={
+            "product_id": finished.id,
+            "component_product_id": component.id,
+            "quantity_required": 2,
+        },
+    )
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"] == "Raw Material is already a part. Change its qty in the list."
+
+
 @pytest.mark.parametrize("quantity", [0, -1])
 def test_bom_update_rejects_non_positive_quantity(client, db_session, quantity):
     _, _, bom_entry = _make_setup(db_session)

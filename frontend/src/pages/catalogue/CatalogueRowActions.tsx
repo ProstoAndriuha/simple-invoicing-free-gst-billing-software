@@ -352,8 +352,8 @@ export function CatalogueRowIconActions({
           type="button"
           className="button button--ghost button--icon"
           onClick={() => onConfigureBom(row)}
-          title={`Bill of materials for ${row.name}`}
-          aria-label={`Bill of materials for ${row.name}`}
+          title={`Parts for ${row.name}`}
+          aria-label={`Parts for ${row.name}`}
         >
           <Factory size={16} aria-hidden="true" />
         </button>
